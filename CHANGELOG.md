@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 **Malicious Link Filter**
 
 - ✅ **Dangerous Link Detection**
+
   - Block Discord invites (discord.gg, discord.com/invite)
   - Detect known phishing domains
   - Customizable domain whitelist/blacklist
@@ -27,6 +28,7 @@ All notable changes to this project will be documented in this file.
 **Strikes System (3 Strikes = Ban)**
 
 - ✅ **Progressive Infraction Management**
+
   - Automatic strikes on violations (malicious links, mention spam)
   - Manual strikes with `/strike <user> <reason>` command
   - 3 strikes = automatic ban
@@ -34,6 +36,7 @@ All notable changes to this project will be documented in this file.
   - Complete strike history per user
 
 - ✅ **Progressive Actions**
+
   - Strike 1: DM warning
   - Strike 2: 24-hour timeout
   - Strike 3: Permanent automatic ban
@@ -47,6 +50,7 @@ All notable changes to this project will be documented in this file.
 **Mention Spam Protection**
 
 - ✅ **Mention Limits**
+
   - Maximum user mentions (default: 5)
   - Maximum role mentions (default: 2)
   - Block unauthorized @everyone/@here
@@ -62,6 +66,7 @@ All notable changes to this project will be documented in this file.
 **Auto-Slowmode During Raids**
 
 - ✅ **Smart Activation**
+
   - Configurable message threshold (default: 20 messages in 10s)
   - Adjustable slowmode duration (default: 10s)
   - Configurable slowmode time (default: 5 minutes)
@@ -76,6 +81,7 @@ All notable changes to this project will be documented in this file.
 **Role Backup on Bans**
 
 - ✅ **Role Preservation**
+
   - Automatic role backup when banning users
   - Automatic restoration on unban (configurable)
   - Manual restoration available
@@ -109,6 +115,7 @@ All notable changes to this project will be documented in this file.
 **Anti-Spam with Channel Whitelist**
 
 - ✅ **Intelligent Spam Detection**
+
   - Configurable message limit per time interval
   - Duplicate/identical message detection
   - Cumulative warning system
@@ -123,6 +130,7 @@ All notable changes to this project will be documented in this file.
 **Anti-Raid Protection**
 
 - ✅ **Suspicious Join Monitoring**
+
   - Configurable threshold (X members in Y seconds)
   - Automatic action when raid detected (kick by default)
   - Detailed logs with join timestamps
@@ -136,6 +144,7 @@ All notable changes to this project will be documented in this file.
 **NSFW Detection**
 
 - ✅ **Análise de Imagens com IA**
+
   - Integração com DeepAI API
   - Confidence threshold ajustável (0.0-1.0)
   - Suporte para: PNG, JPG, JPEG, GIF, WEBP
@@ -155,6 +164,7 @@ All notable changes to this project will be documented in this file.
 **Melhorias na Configuração**
 
 - ✅ Config JSON expandido com novas opções:
+
   - `anti_spam`: message_threshold, time_window, duplicate_threshold, whitelisted_channels
   - `anti_raid`: join_threshold, time_window, action, lockdown_duration
   - `nsfw_detection`: api_key, confidence_threshold, whitelisted_channels, action
@@ -178,6 +188,7 @@ All notable changes to this project will be documented in this file.
 **Nova Branch: `en` (English)**
 
 - ✅ Sistema completo de tradução implementado
+
   - Branch `main` = Português de Portugal (padrão)
   - Branch `en` = English
   - Infraestrutura i18n completa em `config/i18n.py`
@@ -188,6 +199,7 @@ All notable changes to this project will be documented in this file.
   - Sistema de configuração de idioma
 
 **Como usar:**
+
 - Para Português: `git checkout main`
 - Para English: `git checkout en`
 
