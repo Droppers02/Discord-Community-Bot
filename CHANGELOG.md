@@ -4,6 +4,46 @@ Todas as mudanças notáveis neste projeto serão documentadas neste ficheiro.
 
 ---
 
+## [4.1.0] - 2026-12-01
+
+### 💘 `/ship` renovado
+
+- **Votos guardados na BD**: já não se perdem a cada deploy, nem fecham ao fim de 24 h.
+  A mensagem é atualizada a partir dela própria (sem guardar 500 containers em memória).
+- **Química real**: o ship mostra o tempo juntos em voz e as respostas/menções de um ao outro nos
+  últimos 2 meses (dados do Wrapped) e dá um bónus pequeno por isso (até +10%).
+- **`forcar` dura até à meia-noite**: quem voltar a fazer o ship do par vê o mesmo valor. Com valor
+  forçado, as notas com números (+10% amigos, −15% "traição") deixam de aparecer. Quem não é da
+  administração e usa `forcar` recebe um aviso só para si.
+- **Par do dia**: `/ship` sem ninguém escolhido encontra o teu melhor par entre quem tem andado ativo.
+- **Botões novos**: 💍 Pedir em casamento (a partir de 90%, se nenhum for casado) e 🤝 Pedir amizade.
+- **Botão direito → Apps → Ship comigo**.
+- **`/casais`**: `ranking` (casais mais aprovados nos votos), `do-dia` e `privacidade` (quem não quer
+  entrar em ships dos outros fica de fora — também do casal do dia e do par do dia).
+- **Casal do dia**: publicado à meia-noite num canal à escolha em `/config` → Mini-jogos.
+- **Conquistas**: 💘 Cupido (25 ships) e 💯 Match perfeito (100% com alguém).
+- Cooldown de 15 s por pessoa; a imagem fica em cache por par e por dia e o PNG é codificado fora da
+  thread principal (também no Wrapped).
+- Nomes só com emojis já não dão "??" no nome do casal; a "Previsão para" usa o ano de Lisboa.
+
+### 🛟 Apostas nunca se perdem num reinício
+
+- Blackjack, minas, galo, 4 em linha e PPT: a aposta fica registada em `game_escrow` enquanto o
+  jogo dura. Ao encerrar, o bot devolve as apostas dos jogos a meio (e deixa de aceitar cliques); se
+  for morto antes disso, devolve-as no arranque seguinte. A mensagem do jogo passa a dizer
+  "Jogo interrompido" com o que foi devolvido a cada um.
+
+### 🔧 Base
+
+- **CI no GitHub Actions**: tipos, lint, testes e build em cada push e PR.
+- **Erros no Discord**: `WEBHOOK_LOGS_URL` passa a receber cada `logger.error` (com limites e sem
+  segredos).
+- Pedidos de amizade e de casamento num módulo partilhado (`/amigos`, `/casamento` e o `/ship`).
+- Base de dados: `game_escrow`, `ship_polls`, `ship_votes`, `ship_overrides`, `ship_optouts`,
+  `ship_stats` e `ship_daily`.
+
+---
+
 ## [4.0.0] - 2026-11-05
 
 ### 🚀 Dez sistemas novos

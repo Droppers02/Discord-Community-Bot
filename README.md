@@ -50,6 +50,14 @@ PixelTickets, sem licenças, sem painel web e sem nada de venda.
 - **Níveis e XP** por mensagens e por tempo em voz, cargos de recompensa e multiplicadores.
 - **Economia (EPA Coins)** — diário com sequência, trabalho, transferências, trocas, loja de cargos,
   cargo pessoal (nome e cor), eventos (happy hour, super sorte, chuva de ouro, diário especial) e extrato.
+- **Mini-jogos** (`/jogos`) — galo, 4 em linha, PPT, forca, quiz, termo, blackjack, minas e apostas
+  rápidas, com estatísticas e rankings. As apostas ficam guardadas enquanto o jogo dura: se o bot
+  reiniciar a meio, voltam para as carteiras e a mensagem do jogo diz que foi interrompido.
+- **Ship** (`/ship`, ou botão direito → Apps → **Ship comigo**) — compatibilidade do casal com
+  imagem, análise, **tempo juntos em voz e no chat**, votação do servidor e botões para pedir
+  amizade ou casamento. Sem ninguém escolhido, o bot encontra o teu par do dia. `/casais` tem o
+  ranking dos casais mais aprovados, o **casal do dia** (publicado à meia-noite num canal à escolha)
+  e a opção de não ser shippado. A administração pode forçar a percentagem até à meia-noite.
 - **Social** — perfil com bio/cor/aniversário, conquistas, amigos, casamentos com anéis e
   "mesversários", reputação, atividade diária em gráfico, sequências e rankings.
 - **Utilidades** — lembretes, notas pessoais, AFK, timestamps, emojis em grande, sondagens.
@@ -111,6 +119,16 @@ reiniciar o bot. O [railway.json](railway.json) manda usar o [Dockerfile](Docker
 TypeScript lá dentro) e arrancar com `node build/index.js`. As variáveis vêm do painel da Railway;
 os nomes do bot antigo (`DISCORD_TOKEN`, `SQL_DATABASE_URL`, `SERVER_ID`, `SERVER_TESTES`) continuam a
 ser aceites, por isso não é preciso mudar nada lá.
+
+**CI**: o GitHub Actions ([ci.yml](.github/workflows/ci.yml)) corre tipos, lint, testes e build em
+cada push. Ligando **Wait for CI** nas definições do serviço na Railway, um push com erros nunca
+chega ao bot.
+
+**Erros**: com `WEBHOOK_LOGS_URL` (o webhook de um canal privado da staff), cada erro do bot aparece
+lá — o mesmo erro no máximo uma vez a cada 10 minutos, até 5 por minuto, sem segredos.
+
+**Reinícios**: ao receber o SIGTERM o bot devolve as apostas dos jogos a meio antes de sair; se o
+processo for morto antes disso, devolve-as no arranque seguinte.
 
 **Música**: a imagem Docker instala o `ffmpeg` e o `yt-dlp` (sempre o mais recente a cada build).
 Fora do Docker, aponta `YTDLP_PATH` e `FFMPEG_PATH` para eles. Se o YouTube recusar o servidor

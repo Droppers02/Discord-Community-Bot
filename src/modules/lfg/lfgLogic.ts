@@ -42,7 +42,7 @@ export function leaveGroup(group: LfgGroupState, userId: string): LeaveOutcome {
     }
     if (!group.members.includes(userId)) return { group, left: false, promoted: null, newHost: null, empty: false };
     let members = group.members.filter((id) => id !== userId);
-    let waitlist = [...group.waitlist];
+    const waitlist = [...group.waitlist];
     let promoted: string | null = null;
     if (waitlist.length && group.status !== "started") {
         promoted = waitlist.shift()!;
