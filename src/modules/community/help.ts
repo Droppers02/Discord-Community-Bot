@@ -89,7 +89,9 @@ const SECTIONS: Record<HelpSection, { label: string; icon: string; description: 
             ["/blackjack", tk("Blackjack contra o dealer")],
             ["/minas", tk("Abre casas sem rebentar")],
             ["/apostar", tk("Moeda, dados, slots e roleta")],
-            ["/ship", tk("Compatibilidade do casal, com imagem, análise e votos")],
+            ["/ship", tk("Compatibilidade do casal (vazio = o teu par do dia), com imagem, tempo juntos e votos")],
+            ["/casais", tk("Ranking dos casais, casal do dia e quem te pode shippar")],
+            [tk("Botão direito → Apps → Ship comigo"), tk("O teu ship com esse membro, sem escrever nada")],
         ],
     },
     economia: {

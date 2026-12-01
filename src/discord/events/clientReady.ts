@@ -26,6 +26,8 @@ import { startLfgJobs } from "../../modules/lfg/lfgService.js";
 import { startFreeGamesJobs } from "../../modules/freegames/freeGamesService.js";
 import { startPredictionJobs } from "../../modules/predictions/predictionService.js";
 import { startTeamJobs } from "../../modules/teams/teamService.js";
+import { BOOT_AT, refundInterruptedGames } from "../../modules/games/escrow.js";
+import { startShipJobs } from "../../modules/games/shipJobs.js";
 
 createEvent({
     name: "Arranque: emojis, caches e tarefas de fundo",
@@ -59,6 +61,13 @@ createEvent({
         await restoreCloseRequestSchedulers(client);
         startInactivitySweep(client);
 
+        // Jogos que ficaram a meio no processo anterior (deploy ou queda): as apostas voltam.
+        const refundedBets = await refundInterruptedGames(client, BOOT_AT).catch((error) => {
+            logger.warn("Falha a devolver as apostas de jogos interrompidos:", error);
+            return 0;
+        });
+        if (refundedBets > 0) logger.info(`${refundedBets} aposta(s) de jogos interrompidos devolvida(s).`);
+
         const restoredGiveaways = await restoreGiveawaySchedulers(client);
         if (restoredGiveaways > 0) logger.info(`${restoredGiveaways} sorteio(s) ativo(s) restaurado(s).`);
         const cachedInvites = await cacheAllInvites(client);
@@ -82,6 +91,7 @@ createEvent({
         startTeamJobs(client);
         startWrappedTracker(client);
         startWrappedJobs(client);
+        startShipJobs(client);
         musicAvailable();
 
         logger.info(`EPA BOTCHI pronto como ${client.user.tag} — ${openTickets} ticket(s) aberto(s) em cache.`);

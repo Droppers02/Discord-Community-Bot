@@ -6,7 +6,7 @@ import { CV2_FLAG } from "../../lib/discord.js";
 import { buildCustomId } from "../../lib/ids.js";
 import { t } from "../../lib/i18n.js";
 import { formatCoins } from "../economy/economyService.js";
-import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, payOut, replyError, Sessions, track, type BaseSession } from "./gameCore.js";
+import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, noteEscrowMessage, payOut, replyError, Sessions, track, type BaseSession } from "./gameCore.js";
 
 // Blackjack contra o dealer (baralho de 6). O dealer pede até 17. Blackjack natural paga 3:2,
 // vitória 1:1, empate devolve a aposta. Dá para dobrar com as duas primeiras cartas.
@@ -126,16 +126,18 @@ export async function startBlackjack(interaction: ChatInputCommandInteraction<"c
     if (!settings) return;
     const problem = await betProblem(interaction.guildId, interaction.user.id, bet, settings);
     if (problem) return void replyError(interaction, problem);
-    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "blackjack"))) return void replyError(interaction, t("Não tens moedas suficientes."));
+    const id = newGameId();
+    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "blackjack", { key: id, channelId: interaction.channelId }))) return void replyError(interaction, t("Não tens moedas suficientes."));
     const deck = newDeck();
     const session: BlackjackSession = {
-        id: newGameId(), guildId: interaction.guildId, channelId: interaction.channelId, userId: interaction.user.id, bet, deck,
+        id, guildId: interaction.guildId, channelId: interaction.channelId, userId: interaction.user.id, bet, deck,
         player: [deck.pop()!, deck.pop()!], dealer: [deck.pop()!, deck.pop()!], doubled: false, result: 0, payout: 0, message: null,
     };
     if (isBlackjack(session.player)) await settle(session, isBlackjack(session.dealer) ? "push" : "blackjack");
     else sessions.set(session, IDLE_MS, expire);
     const response = await interaction.reply({ components: [render(session)], flags: CV2_FLAG, allowedMentions: { parse: [] }, withResponse: true });
     session.message = response.resource?.message ?? null;
+    noteEscrowMessage(id, session.message?.id);
 }
 
 export async function handleBlackjackButton(interaction: ButtonInteraction<"cached">, id: string, action: string): Promise<void> {
@@ -146,7 +148,7 @@ export async function handleBlackjackButton(interaction: ButtonInteraction<"cach
 
     if (action === "double") {
         if (session.player.length !== 2 || session.doubled) return void interaction.deferUpdate();
-        if (!(await escrowBet(session.guildId, session.userId, session.bet, "blackjack"))) return void replyError(interaction, t("Não tens moedas para dobrar."));
+        if (!(await escrowBet(session.guildId, session.userId, session.bet, "blackjack", { key: session.id, channelId: session.channelId }))) return void replyError(interaction, t("Não tens moedas para dobrar."));
         session.doubled = true;
         session.player.push(session.deck.pop()!);
         if (handValue(session.player).total > 21) await settle(session, "bust");

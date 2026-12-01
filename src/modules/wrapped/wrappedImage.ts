@@ -177,7 +177,7 @@ export async function renderWrappedImage(input: WrappedImageInput): Promise<Buff
         fit(ctx, input.footer, WIDTH - 120, 24, "Poppins SemiBold");
         ctx.fillText(input.footer, WIDTH / 2, HEIGHT - 34);
 
-        return canvas.toBuffer("image/png");
+        return await canvas.encode("png");
     } catch (error) {
         logger.warn("Wrapped: falha a desenhar:", error);
         return null;

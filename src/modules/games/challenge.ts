@@ -5,7 +5,7 @@ import { CV2_FLAG } from "../../lib/discord.js";
 import { ei } from "../../lib/emojis.js";
 import { buildCustomId } from "../../lib/ids.js";
 import { t } from "../../lib/i18n.js";
-import { betLabel, betProblem, escrowBet, gameFrame, GAMES, newGameId, refundBet, replyError, type GameKey } from "./gameCore.js";
+import { betLabel, betProblem, escrowBet, gameFrame, GAMES, newGameId, refundBet, releaseEscrow, replyError, type GameKey } from "./gameCore.js";
 import type { GamesSettings } from "./gamesSettings.js";
 
 // Desafios entre membros (galo, 4 em linha, PPT): quem desafia escolhe o adversário e a
@@ -106,12 +106,15 @@ export async function handleChallengeButton(interaction: ButtonInteraction<"cach
     if (action !== "accept") return void interaction.deferUpdate();
 
     close(challenge);
-    // As duas apostas saem agora. Se a segunda falhar, a primeira volta.
-    if (!(await escrowBet(challenge.guildId, challenge.challengerId, challenge.bet, challenge.game))) {
+    // As duas apostas saem agora. Se a segunda falhar, a primeira volta. O jogo fica com o id
+    // do desafio, por isso as apostas presas na BD são libertadas quando ele acabar.
+    const hold = { key: challenge.id, channelId: challenge.channelId, messageId: interaction.message.id };
+    if (!(await escrowBet(challenge.guildId, challenge.challengerId, challenge.bet, challenge.game, hold))) {
         return void interaction.update({ components: [challengeView(challenge, "nofunds", t("{user} já não tem moedas para a aposta.", { user: `<@${challenge.challengerId}>` }))], allowedMentions: { parse: [] } });
     }
-    if (!(await escrowBet(challenge.guildId, challenge.opponentId, challenge.bet, challenge.game))) {
+    if (!(await escrowBet(challenge.guildId, challenge.opponentId, challenge.bet, challenge.game, hold))) {
         await refundBet(challenge.guildId, challenge.challengerId, challenge.bet, challenge.game);
+        releaseEscrow(challenge.id);
         return void interaction.update({ components: [challengeView(challenge, "nofunds", t("{user} não tem moedas para a aposta.", { user: `<@${challenge.opponentId}>` }))], allowedMentions: { parse: [] } });
     }
     await challenge.start(interaction, challenge);

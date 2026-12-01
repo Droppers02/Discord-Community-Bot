@@ -265,4 +265,87 @@ export async function ensureCommunitySchema(db: Executor): Promise<void> {
             PRIMARY KEY (guild_id, user_a, user_b, month)
         )
     `);
+
+    // ─── 4.1: apostas presas em jogos a decorrer ────────────────────────────
+    // Uma linha por jogador e por jogo enquanto o jogo dura. Se o bot reiniciar a meio, o
+    // arranque seguinte devolve o que ficou aqui (e avisa na mensagem do jogo).
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS game_escrow (
+            session_key TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            guild_id TEXT NOT NULL,
+            game TEXT NOT NULL,
+            amount BIGINT NOT NULL,
+            channel_id TEXT,
+            message_id TEXT,
+            created_at BIGINT NOT NULL,
+            PRIMARY KEY (session_key, user_id)
+        )
+    `);
+
+    // ─── 4.1: /ship ──────────────────────────────────────────────────────────
+    // user_a < user_b em todas as tabelas de pares.
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS ship_polls (
+            id TEXT PRIMARY KEY,
+            guild_id TEXT NOT NULL,
+            user_a TEXT NOT NULL,
+            user_b TEXT NOT NULL,
+            score INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            day TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at BIGINT NOT NULL
+        )
+    `);
+    await db.query("CREATE INDEX IF NOT EXISTS idx_ship_polls_pair ON ship_polls (guild_id, user_a, user_b)");
+    await db.query("CREATE INDEX IF NOT EXISTS idx_ship_polls_created ON ship_polls (created_at)");
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS ship_votes (
+            poll_id TEXT NOT NULL REFERENCES ship_polls (id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            up BOOLEAN NOT NULL,
+            voted_at BIGINT NOT NULL,
+            PRIMARY KEY (poll_id, user_id)
+        )
+    `);
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS ship_overrides (
+            guild_id TEXT NOT NULL,
+            user_a TEXT NOT NULL,
+            user_b TEXT NOT NULL,
+            day TEXT NOT NULL,
+            score INTEGER NOT NULL,
+            set_by TEXT NOT NULL,
+            set_at BIGINT NOT NULL,
+            PRIMARY KEY (guild_id, user_a, user_b, day)
+        )
+    `);
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS ship_optouts (
+            guild_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            created_at BIGINT NOT NULL,
+            PRIMARY KEY (guild_id, user_id)
+        )
+    `);
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS ship_stats (
+            guild_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            ships INTEGER NOT NULL DEFAULT 0,
+            perfect_matches INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (guild_id, user_id)
+        )
+    `);
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS ship_daily (
+            guild_id TEXT NOT NULL,
+            day TEXT NOT NULL,
+            user_a TEXT NOT NULL,
+            user_b TEXT NOT NULL,
+            posted_at BIGINT,
+            PRIMARY KEY (guild_id, day)
+        )
+    `);
 }

@@ -16,6 +16,8 @@ export interface GamesSettings {
     word_reward: number;
     /** Prémio do termo do dia (mais se acertar em menos tentativas). */
     daily_word_reward: number;
+    /** Canal onde sai o "casal do dia" do /ship à meia-noite (null = desligado). */
+    ship_daily_channel: string | null;
 }
 
 export function buildGamesDefaults(): GamesSettings {
@@ -28,6 +30,7 @@ export function buildGamesDefaults(): GamesSettings {
         quiz_reward: 25,
         word_reward: 75,
         daily_word_reward: 300,
+        ship_daily_channel: null,
     };
 }
 
@@ -48,6 +51,7 @@ export function normalizeGames(value: GamesSettings): GamesSettings {
         quiz_reward: clamp(value.quiz_reward, 25, 0, 1_000_000),
         word_reward: clamp(value.word_reward, 75, 0, 1_000_000),
         daily_word_reward: clamp(value.daily_word_reward, 300, 0, 1_000_000),
+        ship_daily_channel: typeof value.ship_daily_channel === "string" && /^\d{5,25}$/.test(value.ship_daily_channel) ? value.ship_daily_channel : null,
     };
 }
 

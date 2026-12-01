@@ -30,6 +30,7 @@ export async function buildGamesContainer(guildId: string): Promise<ContainerPlu
                     t("Termo do dia: **{value}**", { value: formatNumber(s.daily_word_reward) }),
                 ].join("\n"),
             },
+            { name: t("Casal do dia (/ship)"), value: s.ship_daily_channel ? t("Sai à meia-noite em {channel}", { channel: `<#${s.ship_daily_channel}>` }) : t("Desligado — escolhe um canal em baixo") },
         ],
         rows: [
             row(
@@ -37,6 +38,7 @@ export async function buildGamesContainer(guildId: string): Promise<ContainerPlu
                 new ButtonBuilder().setCustomId(cid("values")).setLabel(t("Apostas e prémios")).setEmoji(emoji.edit).setStyle(ButtonStyle.Primary),
             ),
             channelSelect(cid("channels"), t("Canais dos jogos (vazio = todos)"), s.channels, [ChannelType.GuildText, ChannelType.GuildVoice], 25),
+            channelSelect(cid("shipdaily"), t("Canal do casal do dia (vazio = desligado)"), s.ship_daily_channel),
             backToHubRow(),
         ],
     });

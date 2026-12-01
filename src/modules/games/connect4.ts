@@ -6,7 +6,7 @@ import { buildCustomId } from "../../lib/ids.js";
 import { t, tk } from "../../lib/i18n.js";
 import { formatCoins } from "../economy/economyService.js";
 import { sendChallenge, type Challenge } from "./challenge.js";
-import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, payOut, refundBet, replyError, rewardWin, Sessions, track, type BaseSession } from "./gameCore.js";
+import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, noteEscrowMessage, payOut, refundBet, replyError, rewardWin, Sessions, track, type BaseSession } from "./gameCore.js";
 import { getGamesSettings } from "./gamesSettings.js";
 
 // 4 em Linha: tabuleiro 6×7. 🔴 começa (quem desafia, ou o membro contra o bot).
@@ -231,8 +231,8 @@ function expire(session: C4Session): void {
     })();
 }
 
-function createSession(guildId: string, channelId: string, players: [string, string], vsBot: boolean, difficulty: C4Difficulty, bet: number): C4Session {
-    return { id: newGameId(), guildId, channelId, players, vsBot, difficulty, board: emptyBoard(), turn: 1, bet, result: 0, winCells: [], lastMove: null, note: null, message: null };
+function createSession(guildId: string, channelId: string, players: [string, string], vsBot: boolean, difficulty: C4Difficulty, bet: number, id = newGameId()): C4Session {
+    return { id, guildId, channelId, players, vsBot, difficulty, board: emptyBoard(), turn: 1, bet, result: 0, winCells: [], lastMove: null, note: null, message: null };
 }
 
 export async function startC4VsBot(interaction: ChatInputCommandInteraction<"cached"> | ButtonInteraction<"cached">, difficulty: C4Difficulty, bet: number): Promise<void> {
@@ -240,11 +240,13 @@ export async function startC4VsBot(interaction: ChatInputCommandInteraction<"cac
     if (!settings) return;
     const problem = await betProblem(interaction.guildId, interaction.user.id, bet, settings);
     if (problem) return void replyError(interaction, problem);
-    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "4emlinha"))) return void replyError(interaction, t("Não tens moedas suficientes."));
-    const session = createSession(interaction.guildId, interaction.channelId, [interaction.user.id, interaction.client.user.id], true, difficulty, bet);
+    const id = newGameId();
+    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "4emlinha", { key: id, channelId: interaction.channelId }))) return void replyError(interaction, t("Não tens moedas suficientes."));
+    const session = createSession(interaction.guildId, interaction.channelId, [interaction.user.id, interaction.client.user.id], true, difficulty, bet, id);
     sessions.set(session, IDLE_MS, expire);
     const response = await interaction.reply({ components: [render(session)], flags: CV2_FLAG, allowedMentions: { parse: [] }, withResponse: true });
     session.message = response.resource?.message ?? null;
+    noteEscrowMessage(id, session.message?.id);
 }
 
 export async function challengeC4(interaction: ChatInputCommandInteraction<"cached"> | ButtonInteraction<"cached">, opponent: GuildMember, bet: number): Promise<void> {
@@ -255,7 +257,7 @@ export async function challengeC4(interaction: ChatInputCommandInteraction<"cach
         opponent,
         bet,
         start: async (accept: ButtonInteraction<"cached">, challenge: Challenge) => {
-            const session = createSession(challenge.guildId, challenge.channelId, [challenge.challengerId, challenge.opponentId], false, "normal", challenge.bet);
+            const session = createSession(challenge.guildId, challenge.channelId, [challenge.challengerId, challenge.opponentId], false, "normal", challenge.bet, challenge.id);
             sessions.set(session, IDLE_MS, expire);
             session.message = accept.message;
             await accept.update({ components: [render(session)], allowedMentions: { users: [challenge.challengerId] } });

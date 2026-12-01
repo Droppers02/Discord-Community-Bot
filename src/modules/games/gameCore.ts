@@ -10,7 +10,10 @@ import { recordGame, type GameOutcome } from "../../repositories/gameStatsReposi
 import { accountOf, formatCoins, grantCoins, spendCoins } from "../economy/economyService.js";
 import { getEconomySettings } from "../economy/economySettings.js";
 import { eventMultiplier } from "../economy/economyEvents.js";
+import { recordEscrow, releaseEscrow, type EscrowHold } from "./escrow.js";
 import { getGamesSettings, type GamesSettings } from "./gamesSettings.js";
+
+export { noteEscrowMessage, releaseEscrow } from "./escrow.js";
 
 // ─── Catálogo ────────────────────────────────────────────────────────────────
 
@@ -50,7 +53,10 @@ export interface BaseSession {
     timer?: NodeJS.Timeout;
 }
 
-/** Jogos a decorrer, com um prazo de inatividade que se renova a cada jogada. */
+/**
+ * Jogos a decorrer, com um prazo de inatividade que se renova a cada jogada. Acabar (ou
+ * expirar) um jogo liberta a aposta presa na BD — ver escrow.ts.
+ */
 export class Sessions<T extends BaseSession> {
     private readonly map = new Map<string, T>();
 
@@ -70,7 +76,9 @@ export class Sessions<T extends BaseSession> {
         session.timer = setTimeout(() => {
             if (this.map.get(id) !== session) return;
             this.map.delete(id);
-            Promise.resolve(onExpire(session)).catch((error) => logger.warn("Jogo: falha ao expirar a sessão:", error));
+            Promise.resolve(onExpire(session))
+                .catch((error) => logger.warn("Jogo: falha ao expirar a sessão:", error))
+                .finally(() => releaseEscrow(id));
         }, idleMs);
         session.timer.unref?.();
     }
@@ -79,6 +87,7 @@ export class Sessions<T extends BaseSession> {
         const session = this.map.get(id);
         if (session?.timer) clearTimeout(session.timer);
         this.map.delete(id);
+        releaseEscrow(id);
     }
 
     countBy(predicate: (session: T) => boolean): number {
@@ -140,10 +149,13 @@ export async function betProblem(guildId: string, userId: string, bet: number, s
 // ─── Dinheiro (apostas em caução) ────────────────────────────────────────────
 // A aposta sai da carteira quando o jogo começa e só volta (a dobrar, ou o que for) quando
 // acaba. Um jogo abandonado devolve-a. Assim ninguém aposta o que já gastou noutro jogo.
+// Com `hold`, a aposta fica também registada na BD até o jogo acabar (sobrevive a reinícios).
 
-export async function escrowBet(guildId: string, userId: string, bet: number, game: GameKey): Promise<boolean> {
+export async function escrowBet(guildId: string, userId: string, bet: number, game: GameKey, hold?: EscrowHold): Promise<boolean> {
     if (bet <= 0) return true;
-    return (await spendCoins(guildId, userId, bet, "bet", game)) !== null;
+    if ((await spendCoins(guildId, userId, bet, "bet", game)) === null) return false;
+    if (hold) await recordEscrow(guildId, userId, bet, game, hold);
+    return true;
 }
 
 /**

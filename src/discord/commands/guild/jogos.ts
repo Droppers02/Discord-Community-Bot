@@ -1,21 +1,18 @@
 import { createCommand } from "#base";
-import { ApplicationCommandOptionType, ApplicationCommandType, GuildMember, MessageFlags, PermissionFlagsBits } from "discord.js";
+import { ApplicationCommandOptionType, ApplicationCommandType, MessageFlags } from "discord.js";
 import { errorContainer } from "../../../lib/containers.js";
-import { CV2_FLAG, hasSuperAdminAccess } from "../../../lib/discord.js";
+import { CV2_FLAG } from "../../../lib/discord.js";
 import { t } from "../../../lib/i18n.js";
-import { ensureGuildConfig } from "../../../repositories/guildConfigRepository.js";
 import { startBlackjack } from "../../../modules/games/blackjack.js";
 import { C4_DIFFICULTIES, C4_DIFFICULTY_LABELS, challengeC4, startC4VsBot, type C4Difficulty } from "../../../modules/games/connect4.js";
 import { HANGMAN_CATEGORIES } from "../../../modules/games/data/words.js";
 import { QUIZ_CATEGORIES, QUIZ_CATEGORY_LABELS, type QuizCategory } from "../../../modules/games/data/quiz.js";
-import { gameGate } from "../../../modules/games/gameCore.js";
 import { buildGamesHub } from "../../../modules/games/gamesViews.js";
 import { startHangman } from "../../../modules/games/hangman.js";
 import { MINE_TILES, startMines } from "../../../modules/games/mines.js";
 import { playCoin, playDice, playRoulette, playSlots, ROULETTE_BETS, ROULETTE_LABELS, type RouletteBet } from "../../../modules/games/quickBets.js";
 import { startQuiz } from "../../../modules/games/quiz.js";
 import { challengeRps, startRpsVsBot } from "../../../modules/games/rps.js";
-import { buildShipMessage } from "../../../modules/games/ship.js";
 import { startTermo } from "../../../modules/games/termo.js";
 import { challengeTtt, startTttVsBot, TTT_DIFFICULTIES, TTT_DIFFICULTY_LABELS, type TttDifficulty } from "../../../modules/games/tictactoe.js";
 
@@ -217,33 +214,5 @@ createCommand({
                 return playRoulette(interaction, bet, kind, number);
             }
         }
-    },
-});
-
-createCommand({
-    name: "ship",
-    description: t("Compatibilidade entre dois membros."),
-    type: ApplicationCommandType.ChatInput,
-    options: [
-        { name: "membro", description: t("Primeiro membro"), type: ApplicationCommandOptionType.User, required: true },
-        { name: "outro", description: t("Segundo membro (vazio = tu)"), type: ApplicationCommandOptionType.User, required: false },
-        { name: "forcar", description: t("(Administração) Forçar a percentagem 😈"), type: ApplicationCommandOptionType.Integer, required: false, minValue: 0, maxValue: 100 },
-    ],
-    async run(interaction) {
-        if (!interaction.inCachedGuild()) return;
-        if (!(await gameGate(interaction))) return;
-        const a = interaction.options.getMember("membro");
-        const b = interaction.options.getMember("outro") ?? interaction.member;
-        if (!a) return void interaction.reply({ components: [errorContainer(t("Esse membro não está no servidor."))], flags: CV2_FLAG | MessageFlags.Ephemeral });
-        let forced = interaction.options.getInteger("forcar");
-        if (forced !== null) {
-            const config = await ensureGuildConfig(interaction.guildId);
-            const allowed = hasSuperAdminAccess(interaction.member as GuildMember, config.admin_role) || interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild);
-            if (!allowed) forced = null;
-        }
-        // A imagem (avatares + coração) demora um bocadinho a desenhar.
-        await interaction.deferReply();
-        const { container, files } = await buildShipMessage(a, b, forced, interaction.member);
-        await interaction.editReply({ components: [container], files, flags: CV2_FLAG, allowedMentions: { parse: [] } });
     },
 });

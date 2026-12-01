@@ -1,4 +1,5 @@
 import type { Client } from "discord.js";
+import { refundInterruptedGames } from "../modules/games/escrow.js";
 import { flushWrapped } from "../modules/wrapped/wrappedTracker.js";
 import { closeDatabase, releaseLock } from "#database";
 import { logger } from "./logger.js";
@@ -7,11 +8,24 @@ import { flushActivity } from "../repositories/activityRepository.js";
 let registered = false;
 let shuttingDown = false;
 
+/** Tempo máximo para devolver as apostas dos jogos a meio antes de sair. */
+const REFUND_TIMEOUT_MS = 8_000;
+
+async function refundGamesBeforeExit(client: Client): Promise<void> {
+    // Sem cliques novos: um jogo não pode pagar depois de a aposta ter sido devolvida.
+    client.removeAllListeners("interactionCreate");
+    const refund = refundInterruptedGames(client, Date.now() + 1)
+        .then((count) => { if (count) logger.info(`${count} aposta(s) de jogos a meio devolvida(s) antes de encerrar.`); })
+        .catch((error) => logger.warn("Falha a devolver as apostas dos jogos a meio (o próximo arranque tenta outra vez):", error));
+    await Promise.race([refund, new Promise((resolve) => setTimeout(resolve, REFUND_TIMEOUT_MS).unref?.())]);
+}
+
 async function shutdown(client: Client, signal: string, exitCode: number): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`Sinal ${signal} recebido — a encerrar o EPA BOTCHI…`);
     try {
+        await refundGamesBeforeExit(client);
         await flushActivity().catch(() => null);
         await flushWrapped().catch(() => null);
         releaseLock();

@@ -113,7 +113,29 @@ export interface ShipImageInput {
     seed: number;
 }
 
+// O resultado de um par é o mesmo durante o dia: guardam-se as últimas imagens desenhadas
+// (a chave inclui avatares, nomes e percentagem — se algo mudar, desenha-se outra).
+const CACHE_MAX = 20;
+const cache = new Map<string, Buffer>();
+
+/** A imagem do ship (da cache, se o mesmo ship já foi desenhado). */
 export async function renderShipImage(input: ShipImageInput): Promise<Buffer | null> {
+    const key = JSON.stringify(input);
+    const hit = cache.get(key);
+    if (hit) {
+        cache.delete(key);
+        cache.set(key, hit);
+        return hit;
+    }
+    const image = await drawShipImage(input);
+    if (image) {
+        cache.set(key, image);
+        if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
+    }
+    return image;
+}
+
+async function drawShipImage(input: ShipImageInput): Promise<Buffer | null> {
     try {
         registerFonts();
         const canvas = createCanvas(WIDTH, HEIGHT);
@@ -221,7 +243,8 @@ export async function renderShipImage(input: ShipImageInput): Promise<Buffer | n
             ctx.stroke();
         }
 
-        return canvas.toBuffer("image/png");
+        // Codificar o PNG fora da thread principal: o bot continua a responder enquanto isto corre.
+        return await canvas.encode("png");
     } catch (error) {
         logger.warn("Ship: falha a desenhar a imagem:", error);
         return null;

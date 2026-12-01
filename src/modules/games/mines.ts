@@ -6,7 +6,7 @@ import { CV2_FLAG } from "../../lib/discord.js";
 import { buildCustomId } from "../../lib/ids.js";
 import { t } from "../../lib/i18n.js";
 import { formatCoins } from "../economy/economyService.js";
-import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, payOut, replyError, Sessions, track, type BaseSession } from "./gameCore.js";
+import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, noteEscrowMessage, payOut, replyError, Sessions, track, type BaseSession } from "./gameCore.js";
 
 // Minas: 20 casas, algumas com bomba. Cada casa segura multiplica o prémio; levantas quando
 // quiseres. Rebentar perde a aposta. O multiplicador é o justo com 3% para a casa.
@@ -96,13 +96,15 @@ export async function startMines(interaction: ChatInputCommandInteraction<"cache
     if (bet <= 0) return void replyError(interaction, t("As minas jogam-se com aposta."));
     const problem = await betProblem(interaction.guildId, interaction.user.id, bet, settings);
     if (problem) return void replyError(interaction, problem);
-    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "minas"))) return void replyError(interaction, t("Não tens moedas suficientes."));
+    const id = newGameId();
+    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "minas", { key: id, channelId: interaction.channelId }))) return void replyError(interaction, t("Não tens moedas suficientes."));
     const bombs = new Set<number>();
     while (bombs.size < mines) bombs.add(randomInt(0, MINE_TILES));
-    const session: MinesSession = { id: newGameId(), guildId: interaction.guildId, channelId: interaction.channelId, userId: interaction.user.id, bet, mines, bombs, revealed: new Set(), result: 0, hit: null, message: null };
+    const session: MinesSession = { id, guildId: interaction.guildId, channelId: interaction.channelId, userId: interaction.user.id, bet, mines, bombs, revealed: new Set(), result: 0, hit: null, message: null };
     sessions.set(session, IDLE_MS, expire);
     const response = await interaction.reply({ components: [render(session)], flags: CV2_FLAG, allowedMentions: { parse: [] }, withResponse: true });
     session.message = response.resource?.message ?? null;
+    noteEscrowMessage(id, session.message?.id);
 }
 
 export async function handleMinesButton(interaction: ButtonInteraction<"cached">, id: string, action: string): Promise<void> {

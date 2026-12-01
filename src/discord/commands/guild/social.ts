@@ -9,8 +9,9 @@ import { humanizeDuration, timestamp } from "../../../lib/time.js";
 import { activeDays, activitySince } from "../../../repositories/activityRepository.js";
 import { getAccount } from "../../../repositories/economyRepository.js";
 import { statsOf } from "../../../repositories/gameStatsRepository.js";
-import { divorce, friendshipsOf, getFriendship, getProfile, marriageOf, removeFriend, requestFriend, setRingTier } from "../../../repositories/socialRepository.js";
+import { divorce, friendshipsOf, getProfile, marriageOf, removeFriend, setRingTier } from "../../../repositories/socialRepository.js";
 import { achievementLine, ACHIEVEMENTS, memberStats, unlocked } from "../../../modules/community/achievements.js";
+import { friendRequestProposal, marriageProposal } from "../../../modules/community/proposals.js";
 import { formatCoins, lisbonDay, spendCoins } from "../../../modules/economy/economyService.js";
 import { GAMES, isGameKey } from "../../../modules/games/gameCore.js";
 import { RING_TIERS, ringOf } from "../../../modules/community/rings.js";
@@ -109,22 +110,9 @@ createCommand({
             const removed = await removeFriend(interaction.guildId, interaction.user.id, target.id);
             return void interaction.reply({ components: [removed ? successContainer(t("{user} já não está na tua lista.", { user: `<@${target.id}>` })) : errorContainer(t("Não são amigos."))], flags: CV2_FLAG | MessageFlags.Ephemeral });
         }
-        const existing = await getFriendship(interaction.guildId, interaction.user.id, target.id);
-        if (existing?.status === "accepted") return void interaction.reply(ephemeralError(t("Já são amigos. 💛")));
-        if (existing?.status === "pending" && existing.requester_id === interaction.user.id) return void interaction.reply(ephemeralError(t("Já enviaste um pedido a {user}.", { user: `<@${target.id}>` })));
-        if (!existing) await requestFriend(interaction.guildId, interaction.user.id, target.id);
-        await interaction.reply({
-            components: [buildContainer({
-                color: COLORS.primary,
-                description: `🤝 ${t("{from} quer ser amigo(a) de {to}!", { from: `<@${interaction.user.id}>`, to: `<@${target.id}>` })}`,
-                rows: [row(
-                    new ButtonBuilder().setCustomId(`friend/accept/${interaction.user.id}/${target.id}`).setLabel(t("Aceitar")).setStyle(ButtonStyle.Success),
-                    new ButtonBuilder().setCustomId(`friend/decline/${interaction.user.id}/${target.id}`).setLabel(t("Recusar")).setStyle(ButtonStyle.Secondary),
-                )],
-            })],
-            flags: CV2_FLAG,
-            allowedMentions: { users: [target.id] },
-        });
+        const proposal = await friendRequestProposal(interaction.guildId, interaction.user.id, target.id);
+        if (!proposal.ok) return void interaction.reply(ephemeralError(proposal.error));
+        await interaction.reply(proposal.payload);
     },
 });
 
@@ -184,21 +172,9 @@ createCommand({
         // pedir
         const target = interaction.options.getMember("membro");
         if (!target || target.user.bot || target.id === interaction.user.id) return void interaction.reply(ephemeralError(t("Escolhe outra pessoa. 😅")));
-        if (mine) return void interaction.reply(ephemeralError(t("Já estás casado(a) com {user}!", { user: `<@${mine.partner}>` })));
-        if (await marriageOf(interaction.guildId, target.id)) return void interaction.reply(ephemeralError(t("{user} já está casado(a).", { user: `<@${target.id}>` })));
-        await interaction.reply({
-            components: [buildContainer({
-                color: COLORS.danger,
-                title: `💍 ${t("Pedido de casamento!")}`,
-                description: t("{from} ajoelhou-se e pediu {to} em casamento! 💐\n{to}, aceitas?", { from: `<@${interaction.user.id}>`, to: `<@${target.id}>` }),
-                rows: [row(
-                    new ButtonBuilder().setCustomId(`marry/accept/${interaction.user.id}/${target.id}`).setLabel(t("Sim, aceito!")).setEmoji("💍").setStyle(ButtonStyle.Success),
-                    new ButtonBuilder().setCustomId(`marry/decline/${interaction.user.id}/${target.id}`).setLabel(t("Não…")).setStyle(ButtonStyle.Secondary),
-                )],
-            })],
-            flags: CV2_FLAG,
-            allowedMentions: { users: [target.id] },
-        });
+        const proposal = await marriageProposal(interaction.guildId, interaction.user.id, target.id);
+        if (!proposal.ok) return void interaction.reply(ephemeralError(proposal.error));
+        await interaction.reply(proposal.payload);
     },
 });
 

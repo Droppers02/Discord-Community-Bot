@@ -21,6 +21,8 @@ createResponder({
             if (action === "toggle") await saveGamesSettings(guildId, { enabled: !s.enabled });
         } else if (interaction.isChannelSelectMenu() && action === "channels") {
             await saveGamesSettings(guildId, { channels: [...interaction.values] });
+        } else if (interaction.isChannelSelectMenu() && action === "shipdaily") {
+            await saveGamesSettings(guildId, { ship_daily_channel: interaction.values[0] ?? null });
         }
         await interaction.update({ components: [await buildGamesContainer(guildId)] });
     },

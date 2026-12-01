@@ -7,7 +7,7 @@ import { buildCustomId } from "../../lib/ids.js";
 import { t, tk } from "../../lib/i18n.js";
 import { formatCoins } from "../economy/economyService.js";
 import { sendChallenge, type Challenge } from "./challenge.js";
-import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, payOut, refundBet, replyError, rewardWin, Sessions, track, type BaseSession } from "./gameCore.js";
+import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, noteEscrowMessage, payOut, refundBet, replyError, rewardWin, Sessions, track, type BaseSession } from "./gameCore.js";
 import { getGamesSettings } from "./gamesSettings.js";
 
 // Pedra, Papel, Tesoura — à melhor de 1, 3 ou 5. Contra outro membro, as escolhas ficam
@@ -111,8 +111,8 @@ function expire(session: RpsSession): void {
     })();
 }
 
-function createSession(guildId: string, channelId: string, players: [string, string], vsBot: boolean, bestOf: number, bet: number): RpsSession {
-    return { id: newGameId(), guildId, channelId, players, vsBot, bestOf, bet, score: [0, 0], picks: [null, null], history: [], result: 0, note: null, message: null };
+function createSession(guildId: string, channelId: string, players: [string, string], vsBot: boolean, bestOf: number, bet: number, id = newGameId()): RpsSession {
+    return { id, guildId, channelId, players, vsBot, bestOf, bet, score: [0, 0], picks: [null, null], history: [], result: 0, note: null, message: null };
 }
 
 export async function startRpsVsBot(interaction: ChatInputCommandInteraction<"cached">, bestOf: number, bet: number): Promise<void> {
@@ -120,11 +120,13 @@ export async function startRpsVsBot(interaction: ChatInputCommandInteraction<"ca
     if (!settings) return;
     const problem = await betProblem(interaction.guildId, interaction.user.id, bet, settings);
     if (problem) return void replyError(interaction, problem);
-    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "ppt"))) return void replyError(interaction, t("Não tens moedas suficientes."));
-    const session = createSession(interaction.guildId, interaction.channelId, [interaction.user.id, interaction.client.user.id], true, bestOf, bet);
+    const id = newGameId();
+    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "ppt", { key: id, channelId: interaction.channelId }))) return void replyError(interaction, t("Não tens moedas suficientes."));
+    const session = createSession(interaction.guildId, interaction.channelId, [interaction.user.id, interaction.client.user.id], true, bestOf, bet, id);
     sessions.set(session, IDLE_MS, expire);
     const response = await interaction.reply({ components: [render(session)], flags: CV2_FLAG, allowedMentions: { parse: [] }, withResponse: true });
     session.message = response.resource?.message ?? null;
+    noteEscrowMessage(id, session.message?.id);
 }
 
 export async function challengeRps(interaction: ChatInputCommandInteraction<"cached">, opponent: GuildMember, bestOf: number, bet: number): Promise<void> {
@@ -136,7 +138,7 @@ export async function challengeRps(interaction: ChatInputCommandInteraction<"cac
         bet,
         detail: t("à melhor de {n}", { n: bestOf }),
         start: async (accept: ButtonInteraction<"cached">, challenge: Challenge) => {
-            const session = createSession(challenge.guildId, challenge.channelId, [challenge.challengerId, challenge.opponentId], false, bestOf, challenge.bet);
+            const session = createSession(challenge.guildId, challenge.channelId, [challenge.challengerId, challenge.opponentId], false, bestOf, challenge.bet, challenge.id);
             sessions.set(session, IDLE_MS, expire);
             session.message = accept.message;
             await accept.update({ components: [render(session)], allowedMentions: { users: [challenge.challengerId] } });

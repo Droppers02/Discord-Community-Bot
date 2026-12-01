@@ -5,7 +5,7 @@ import { CV2_FLAG } from "../../lib/discord.js";
 import { buildCustomId } from "../../lib/ids.js";
 import { t, tk } from "../../lib/i18n.js";
 import { sendChallenge, type Challenge } from "./challenge.js";
-import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, payOut, refundBet, replyError, rewardWin, Sessions, track, type BaseSession } from "./gameCore.js";
+import { betLabel, betProblem, escrowBet, gameFrame, gameGate, newGameId, notYourGame, noteEscrowMessage, payOut, refundBet, replyError, rewardWin, Sessions, track, type BaseSession } from "./gameCore.js";
 import { formatCoins } from "../economy/economyService.js";
 import { getGamesSettings } from "./gamesSettings.js";
 
@@ -180,8 +180,8 @@ function expire(session: TttSession): void {
     })();
 }
 
-function createSession(guildId: string, channelId: string, players: [string, string], vsBot: boolean, difficulty: TttDifficulty, bet: number): TttSession {
-    return { id: newGameId(), guildId, channelId, players, vsBot, difficulty, board: Array(9).fill(0) as Cell[], turn: 1, bet, result: 0, line: null, note: null, message: null };
+function createSession(guildId: string, channelId: string, players: [string, string], vsBot: boolean, difficulty: TttDifficulty, bet: number, id = newGameId()): TttSession {
+    return { id, guildId, channelId, players, vsBot, difficulty, board: Array(9).fill(0) as Cell[], turn: 1, bet, result: 0, line: null, note: null, message: null };
 }
 
 /** /galo contra o bot. */
@@ -190,8 +190,9 @@ export async function startTttVsBot(interaction: ChatInputCommandInteraction<"ca
     if (!settings) return;
     const problem = await betProblem(interaction.guildId, interaction.user.id, bet, settings);
     if (problem) return void replyError(interaction, problem);
-    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "galo"))) return void replyError(interaction, t("Não tens moedas suficientes."));
-    const session = createSession(interaction.guildId, interaction.channelId, [interaction.user.id, interaction.client.user.id], true, difficulty, bet);
+    const id = newGameId();
+    if (!(await escrowBet(interaction.guildId, interaction.user.id, bet, "galo", { key: id, channelId: interaction.channelId }))) return void replyError(interaction, t("Não tens moedas suficientes."));
+    const session = createSession(interaction.guildId, interaction.channelId, [interaction.user.id, interaction.client.user.id], true, difficulty, bet, id);
     sessions.set(session, IDLE_MS, expire);
     const payload = { components: [render(session)], allowedMentions: { parse: [] } };
     if (viaUpdate && interaction.isButton()) {
@@ -201,6 +202,7 @@ export async function startTttVsBot(interaction: ChatInputCommandInteraction<"ca
         const response = await interaction.reply({ ...payload, flags: CV2_FLAG, withResponse: true });
         session.message = response.resource?.message ?? null;
     }
+    noteEscrowMessage(id, session.message?.id);
 }
 
 /** /galo @adversário — lança o desafio. */
@@ -212,7 +214,7 @@ export async function challengeTtt(interaction: ChatInputCommandInteraction<"cac
         opponent,
         bet,
         start: async (accept: ButtonInteraction<"cached">, challenge: Challenge) => {
-            const session = createSession(challenge.guildId, challenge.channelId, [challenge.challengerId, challenge.opponentId], false, "normal", challenge.bet);
+            const session = createSession(challenge.guildId, challenge.channelId, [challenge.challengerId, challenge.opponentId], false, "normal", challenge.bet, challenge.id);
             sessions.set(session, IDLE_MS, expire);
             session.message = accept.message;
             await accept.update({ components: [render(session)], allowedMentions: { users: [challenge.challengerId] } });

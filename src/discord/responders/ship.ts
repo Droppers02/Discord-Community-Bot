@@ -1,14 +1,14 @@
 import { createResponder } from "#base";
 import { ResponderType } from "@constatic/base";
-import { handleShipVote } from "../../modules/games/ship.js";
+import { handleShipButton } from "../../modules/games/ship.js";
 
-// /ship → votos do servidor: shipv/<id>/<up|down|stats>.
+// /ship → shipv/<id>/<up|down|stats|marry|friend>: votos do servidor e pedidos de amizade/casamento.
 
 createResponder({
     customId: "shipv/:id/:action",
     types: [ResponderType.Button],
     async run(interaction, { id, action }) {
         if (!interaction.inCachedGuild()) return;
-        await handleShipVote(interaction, id, action);
+        await handleShipButton(interaction, id, action);
     },
 });

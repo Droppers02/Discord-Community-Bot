@@ -1,319 +1,393 @@
-import { createHash, randomUUID } from "node:crypto";
-import { AttachmentBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type ButtonInteraction, type GuildMember } from "discord.js";
+import { randomUUID } from "node:crypto";
+import {
+    AttachmentBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ComponentType,
+    MessageFlags,
+    PermissionFlagsBits,
+    type APIMessageTopLevelComponent,
+    type ButtonInteraction,
+    type ChatInputCommandInteraction,
+    type Guild,
+    type GuildMember,
+    type Message,
+    type UserContextMenuCommandInteraction,
+} from "discord.js";
 import { createContainer, createMediaGallery, Separator, type ContainerPlusBuilder } from "@magicyan/discord";
-import { errorContainer, row } from "../../lib/containers.js";
-import { CV2_FLAG } from "../../lib/discord.js";
+import { COLORS } from "../../lib/branding.js";
+import { buildContainer, errorContainer, row } from "../../lib/containers.js";
+import { CV2_FLAG, hasSuperAdminAccess } from "../../lib/discord.js";
 import { t } from "../../lib/i18n.js";
+import { logger } from "../../lib/logger.js";
+import { timestamp } from "../../lib/time.js";
+import { ensureGuildConfig } from "../../repositories/guildConfigRepository.js";
+import {
+    activeMemberIds,
+    bumpShipStats,
+    createPoll,
+    currentVote,
+    getDaily,
+    getOverride,
+    getPoll,
+    optedOutAmong,
+    pairActivity,
+    pollVoters,
+    saveDaily,
+    setOverride,
+    setVote,
+    topCouples,
+    type ShipPoll,
+} from "../../repositories/shipRepository.js";
 import { getFriendship, marriageOf } from "../../repositories/socialRepository.js";
+import { friendRequestProposal, marriageProposal } from "../community/proposals.js";
 import { lisbonDay } from "../economy/economyService.js";
-import { plainName, renderShipImage } from "./shipImage.js";
+import { monthOf } from "../wrapped/wrappedStats.js";
+import { gameGate, replyError } from "./gameCore.js";
+import { renderShipImage } from "./shipImage.js";
+import {
+    bestMatchId,
+    MARRY_BUTTON_MIN,
+    nextVote,
+    pairBytes,
+    pickBestPair,
+    previousMonth,
+    readableName,
+    resolveScore,
+    shipFlavor,
+    shipName,
+    sortedPair,
+    tierFor,
+    type PairActivity,
+    type ShipFacts,
+    type ShipFlavor,
+} from "./shipLogic.js";
 
-// /ship — compatibilidade entre dois membros. O resultado é o mesmo para o mesmo par durante o
-// dia (o amor muda à meia-noite!), por isso não dá para "rolar até dar 100". A administração pode
-// forçar a percentagem para a brincadeira. Os casamentos e amizades do bot também contam.
+// /ship — compatibilidade entre dois membros: imagem, análise, dados reais (tempo juntos em voz e
+// no chat), votação do servidor (guardada na BD) e atalhos para pedir amizade ou casamento.
+// A administração pode forçar a percentagem — e o valor forçado dura até à meia-noite.
 
 const IMAGE_NAME = "ship.png";
+const COOLDOWN_MS = 15_000;
+/** Membros "ativos" para o melhor par e para o casal do dia: escreveram ou estiveram em voz. */
+const ACTIVE_DAYS = 7;
+const MAX_CANDIDATES = 80;
 
-interface Tier {
-    min: number;
-    color: number;
-    emoji: string;
-    badge: string;
-    verdicts: string[];
-    predictions: string[];
+type ShipInteraction = ChatInputCommandInteraction<"cached"> | UserContextMenuCommandInteraction<"cached">;
+
+// ─── Cálculo ─────────────────────────────────────────────────────────────────
+
+/** Atividade do par, uma vez por dia (assim o bónus não muda a meio do dia). */
+const activityCache = new Map<string, PairActivity>();
+const ACTIVITY_CACHE_MAX = 500;
+
+async function cachedActivity(guildId: string, a: string, b: string, day: string): Promise<PairActivity | null> {
+    const [x, y] = sortedPair(a, b);
+    const key = `${guildId}:${x}:${y}:${day}`;
+    const hit = activityCache.get(key);
+    if (hit) return hit;
+    const month = monthOf(Date.now());
+    const activity = await pairActivity(guildId, x, y, [month, previousMonth(month)]).catch((error) => {
+        logger.warn("Ship: falha a ler o tempo juntos:", error);
+        return null;
+    });
+    if (activity) {
+        activityCache.set(key, activity);
+        if (activityCache.size > ACTIVITY_CACHE_MAX) activityCache.delete(activityCache.keys().next().value!);
+    }
+    return activity;
 }
-
-const TIERS: Tier[] = [
-    {
-        min: 95, color: 0xff2d7a, emoji: "💞", badge: "💍 Material de casamento",
-        verdicts: ["**Almas gémeas!** Marquem já a data, o bot quer ser padrinho. 💒", "Isto já nem é ship, é destino. ✨", "Os astros alinharam-se e o servidor inteiro sente."],
-        predictions: ["vão ter 3 gatos, 1 cão e um grupo de WhatsApp só para os fotografar 🐱🐱🐱🐶", "casamento em Sintra, copo-d'água no Algarve 💒", "vão discutir quem ama mais e os dois vão ganhar 🥹"],
-    },
-    {
-        min: 80, color: 0xff4f9a, emoji: "💖", badge: "👑 Casal goals",
-        verdicts: ["Muito compatíveis! Há futuro aqui. 💘", "Química de sobra — só falta um de vocês ter coragem.", "O chat todo já shippa, só vocês é que não sabem."],
-        predictions: ["primeiras férias a dois e 400 fotos do pôr do sol 🏖️", "vão adotar uma planta e ela vai sobreviver 🪴", "vão começar a acabar as frases um do outro 🗣️"],
-    },
-    {
-        min: 65, color: 0xff7a85, emoji: "💗", badge: "💘 Pombinhos",
-        verdicts: ["Boa química! E que tal um date? 😉", "Há faísca — é só não a apagarem com mensagens às 4 da manhã.", "Têm tudo para dar certo, se um deles responder às mensagens."],
-        predictions: ["primeiro jantar romântico, segundo jantar já em pijama 🍝", "vão ser aquele casal que joga em duo 🎮", "um vai roubar o casaco do outro e nunca mais devolve 🧥"],
-    },
-    {
-        min: 50, color: 0xffb347, emoji: "💛", badge: "🤝 Potencial casal",
-        verdicts: ["Há potencial... com esforço pode funcionar! 💪", "Meio caminho andado — a outra metade é coragem.", "Nem sim nem não, antes pelo contrário."],
-        predictions: ["talvez amigos muito próximos 👥", "vão rir muito juntos e depois logo se vê 😅", "o bot volta a perguntar daqui a um ano 📅"],
-    },
-    {
-        min: 30, color: 0x5d9cec, emoji: "💙", badge: "👋 Friendzone",
-        verdicts: ["Melhor ficarem como amigos... 🫂", "Bons parceiros de jogo, péssimos namorados.", "Isto tem cheiro a friendzone de luxo."],
-        predictions: ["vão rir-se muito deste ship 😂", "padrinhos do casamento de outra pessoa 🤵", "duo imbatível no quiz do servidor 🧠"],
-    },
-    {
-        min: 1, color: 0x8b8f99, emoji: "💔", badge: "😬 Constrangedor",
-        verdicts: ["Incompatíveis... aceitem e sigam em frente. 🚶", "Nem com muita sorte. 🍀❌", "O bot fez as contas três vezes. Deu sempre mal."],
-        predictions: ["nem se vão lembrar disto 🤷", "cada um no seu canal de voz 🎧", "vão fingir que não viram este ship 👀"],
-    },
-    {
-        min: 0, color: 0x2b2d31, emoji: "☠️", badge: "⚠️ Zona de perigo",
-        verdicts: ["**EVITEM-SE A TODO O CUSTO!** 🚨", "Este ship foi denunciado à Proteção Civil.", "Erro crítico de compatibilidade. Reiniciem o universo."],
-        predictions: ["em continentes diferentes... esperemos 🌍", "um pede ban do outro 🔨", "o bot vai fingir que este ship nunca existiu 🫣"],
-    },
-];
-
-const DATE_SPOTS = [
-    "um pôr do sol no Miradouro da Senhora do Monte 🌅", "um passeio na Ribeira do Porto e francesinha a seguir 🥪",
-    "pastéis de nata em Belém (o segundo é obrigatório) 🥧", "uma tarde na Costa da Caparica 🏖️", "subir a Serra da Estrela e fazer um boneco de neve ☃️",
-    "um passeio de bicicleta em Aveiro 🚲", "um jantar com vista no Castelo de São Jorge 🏰", "Sintra, Pena e travesseiros da Piriquita 🍰",
-    "uma noite de jogos de tabuleiro com pipocas 🎲", "karaoke a dois (o bot não se responsabiliza) 🎤", "uma escape room — teste de confiança 🔐",
-    "um piquenique no Gerês 🌲", "cinema e partilhar as pipocas sem discutir 🍿", "uma maratona de séries até às 4 da manhã 📺",
-];
-
-const SONGS = [
-    "Amar pelos dois — Salvador Sobral 🎻", "Perfect — Ed Sheeran 💍", "Ai Se Eu Te Pego — Michel Teló 💃", "All of Me — John Legend 🎹",
-    "Até ao Fim — Plutónio 🎤", "Can't Help Falling in Love — Elvis 🕺", "Shallow — Lady Gaga & Bradley Cooper 🌊", "A Thousand Years — Christina Perri 🕰️",
-    "Despacito — Luis Fonsi 🌴", "Never Gonna Give You Up — Rick Astley (vocês foram rickrollados) 🕺", "Flowers — Miley Cyrus (sinal de alerta) 🌸",
-    "Sem Ti — Calema 🎶", "Lisboa Menina e Moça — Carlos do Carmo 🏙️", "Bohemian Rhapsody — Queen (é complicado) 🎸",
-];
-
-const TIPS = [
-    "Mandem memes um ao outro — é a base de qualquer relação moderna 📱", "Joguem em duo e vejam quem culpa quem quando perdem 🎮",
-    "Levem-se a jantar à luz das velas 🕯️", "Cozinhem juntos (e alguém lava a loiça) 👩‍🍳", "Respondam às mensagens em menos de 3 dias ⏱️",
-    "Escolham um filme sem demorar 45 minutos 🎬", "Partilhem a password da Netflix — é compromisso sério 🔑", "Sejam sinceros: quem é que ressona? 😴",
-    "Um café a meio da tarde resolve tudo ☕", "Façam uma playlist a dois 🎧", "Netflix and chill? 📺😏", "Não discutam sobre ananás na pizza 🍍🍕",
-];
-
-const ATTRIBUTES = [
-    { key: "quimica", icon: "🧪", label: "Química" },
-    { key: "atracao", icon: "✨", label: "Atração" },
-    { key: "humor", icon: "😂", label: "Humor" },
-    { key: "conversa", icon: "💬", label: "Conversa" },
-    { key: "confianca", icon: "🤝", label: "Confiança" },
-    { key: "futuro", icon: "🔮", label: "Futuro" },
-    { key: "ciumes", icon: "😤", label: "Ciúmes" },
-] as const;
 
 export interface ShipResult {
+    day: string;
+    pair: [string, string];
     score: number;
-    attributes: Array<{ icon: string; label: string; value: number }>;
-    tier: Tier;
-    verdict: string;
-    prediction: string;
-    dateSpot: string;
-    song: string;
-    tip: string;
-    shipName: string;
-    shipNumber: number;
     notes: string[];
-    seed: number;
+    flavor: ShipFlavor;
+    shipName: string;
+    nameA: string;
+    nameB: string;
+    facts: ShipFacts;
 }
 
-function hashBytes(...parts: string[]): Buffer {
-    return createHash("sha256").update(`epa-ship:${parts.join(":")}`).digest();
+function displayName(member: GuildMember): string {
+    return readableName(member.displayName, member.user.globalName, member.user.username);
 }
 
-/** Percentagem base do par para um dia (igual nos dois sentidos). */
-export function shipScore(a: string, b: string, day = lisbonDay(Date.now())): number {
-    const [first, second] = [a, b].sort();
-    return hashBytes(first!, second!, day).readUInt16BE(0) % 101;
-}
-
-function lastWord(name: string): string {
-    const words = plainName(name).split(" ").filter((word) => word.length >= 3);
-    return words.at(-1) ?? plainName(name);
-}
-
-/** "Lord dos Chatos" + "Lorda das Pipas" → "Chapas". */
-export function shipName(a: string, b: string): string {
-    const left = lastWord(a);
-    const right = lastWord(b);
-    const name = `${left.slice(0, Math.ceil(left.length / 2))}${right.slice(Math.floor(right.length / 2)).toLowerCase()}`;
-    return name.charAt(0).toUpperCase() + name.slice(1);
-}
-
-function pick<T>(list: readonly T[], byte: number): T {
-    return list[byte % list.length]!;
-}
-
-export async function computeShip(a: GuildMember, b: GuildMember, forced: number | null): Promise<ShipResult> {
+/** O ship do par para hoje. Com `forced`, guarda a percentagem forçada até à meia-noite. */
+export async function computeShip(a: GuildMember, b: GuildMember, opts: { forced?: number | null; setBy?: string | null } = {}): Promise<ShipResult> {
+    const guildId = a.guild.id;
     const day = lisbonDay(Date.now());
-    const [first, second] = [a.id, b.id].sort();
-    const bytes = hashBytes(first!, second!, day);
-    let score = shipScore(a.id, b.id, day);
-    const notes: string[] = [];
+    const bytes = pairBytes(a.id, b.id, day);
+    const base = bytes.readUInt16BE(0) % 101;
+    const self = a.id === b.id;
+    const facts: ShipFacts = { self, withBot: !self && (a.user.bot || b.user.bot), marriedToEachOther: false, friends: false, cheating: [], activity: null, forced: null };
 
-    // Easter eggs e o que o bot sabe da vida deles.
-    if (a.id === b.id) {
-        score = 100;
-        notes.push(t("🪞 Amor-próprio é o mais importante. 💅"));
-    } else if (a.user.bot || b.user.bot) {
-        score = 0;
-        notes.push(t("🤖 Erro 404: sentimentos não encontrados. O bot só ama o servidor."));
+    if (opts.forced !== undefined && opts.forced !== null) {
+        facts.forced = opts.forced;
+        await setOverride(guildId, a.id, b.id, day, opts.forced, opts.setBy ?? "?").catch((error) => logger.warn("Ship: falha a guardar a percentagem forçada:", error));
     } else {
-        const [marriageA, marriageB, friendship] = await Promise.all([marriageOf(a.guild.id, a.id), marriageOf(a.guild.id, b.id), getFriendship(a.guild.id, a.id, b.id)]);
-        if (marriageA?.partner === b.id) {
-            score = Math.max(score, 95);
-            notes.push(t("💍 Já são casados no EPA — o bot abençoa esta união."));
-        } else {
-            if (friendship?.status === "accepted") {
-                score = Math.min(100, score + 10);
-                notes.push(t("🤝 São amigos no EPA (+10%)."));
-            }
+        facts.forced = await getOverride(guildId, a.id, b.id, day).catch(() => null);
+    }
+
+    if (!self && !facts.withBot) {
+        const [marriageA, marriageB, friendship, activity] = await Promise.all([
+            marriageOf(guildId, a.id),
+            marriageOf(guildId, b.id),
+            getFriendship(guildId, a.id, b.id),
+            cachedActivity(guildId, a.id, b.id, day),
+        ]);
+        facts.marriedToEachOther = marriageA?.partner === b.id;
+        facts.friends = friendship?.status === "accepted";
+        facts.activity = activity;
+        if (!facts.marriedToEachOther) {
             for (const [member, marriage] of [[a, marriageA], [b, marriageB]] as const) {
-                if (marriage) {
-                    score = Math.max(0, score - 15);
-                    notes.push(t("👀 {user} é casado(a) com {partner}... isto é traição? (−15%)", { user: member.displayName, partner: `<@${marriage.partner}>` }));
-                }
+                if (marriage) facts.cheating.push({ name: member.displayName, partnerId: marriage.partner });
             }
         }
     }
-    if (forced !== null) score = forced;
-    if (score === 69) notes.push(t("😏 Nice."));
-    if (score === 42) notes.push(t("🌌 A resposta para a vida, o universo e tudo o resto."));
-    if (score === 13) notes.push(t("🐈‍⬛ Número do azar... cuidado com os gatos pretos."));
-    if (score === 100 && a.id !== b.id) notes.push(t("💯 **PERFECT MATCH!** O servidor inteiro é testemunha."));
 
-    // Atributos coerentes com a percentagem (à volta dela), mas cada um com a sua personalidade.
-    const attributes = ATTRIBUTES.map((attribute, i) => {
-        const swing = ((bytes[4 + i]! / 255) * 70) - 35;
-        const base = attribute.key === "ciumes" ? 100 - score : score;
-        return { icon: attribute.icon, label: attribute.label, value: Math.max(0, Math.min(100, Math.round(base + swing))) };
-    });
-    const tier = TIERS.find((entry) => score >= entry.min) ?? TIERS.at(-1)!;
-    return {
-        score,
-        attributes,
-        tier,
-        verdict: pick(tier.verdicts, bytes[12]!),
-        prediction: pick(tier.predictions, bytes[13]!),
-        dateSpot: pick(DATE_SPOTS, bytes[14]!),
-        song: pick(SONGS, bytes[15]!),
-        tip: pick(TIPS, bytes[16]!),
-        shipName: a.id === b.id ? plainName(a.displayName) : shipName(a.displayName, b.displayName),
-        shipNumber: bytes.readUInt16BE(18) % 9000 + 1000,
-        notes,
-        seed: bytes.readUInt32BE(20),
-    };
+    const { score, notes } = resolveScore(base, facts);
+    const nameA = displayName(a);
+    const nameB = displayName(b);
+    return { day, pair: sortedPair(a.id, b.id), score, notes, flavor: shipFlavor(score, bytes), shipName: self ? nameA : shipName(nameA, nameB), nameA, nameB, facts };
 }
+
+// ─── Mensagem ────────────────────────────────────────────────────────────────
 
 function bar(value: number, width = 10): string {
     const filled = Math.round((value / 100) * width);
     return "█".repeat(filled) + "░".repeat(width - filled);
 }
 
-// ─── Votação ─────────────────────────────────────────────────────────────────
-// O servidor vota se aprova o casal. Fica em memória durante 24 h (depois de um reinício os
-// botões avisam que a votação fechou).
+function voiceTime(seconds: number): string {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    if (!hours) return t("{n} min", { n: minutes });
+    return minutes ? t("{h} h {m} min", { h: hours, m: minutes }) : t("{h} h", { h: hours });
+}
 
-interface ShipVotes { a: string; b: string; score: number; name: string; up: Set<string>; down: Set<string>; expires: number; container: ContainerPlusBuilder }
-const votes = new Map<string, ShipVotes>();
-const VOTE_TTL_MS = 24 * 3_600_000;
-const MAX_POLLS = 500;
+function activitySection(result: ShipResult): string | null {
+    const activity = result.facts.activity;
+    if (!activity || (activity.voiceSeconds < 60 && activity.interactions <= 0)) return null;
+    return [
+        `### 📈 ${t("Química real (últimos 2 meses)")}`,
+        [
+            activity.voiceSeconds >= 60 ? `🎙️ ${t("{time} juntos em voz", { time: voiceTime(activity.voiceSeconds) })}` : null,
+            activity.interactions > 0 ? `💬 ${t("{n, plural, one {# interação} other {# interações}} no chat", { n: activity.interactions })}` : null,
+        ].filter(Boolean).join(" · "),
+    ].join("\n");
+}
 
-function voteRow(id: string, up: number, down: number) {
-    return row(
+interface ShipExtras { marry: boolean; friend: boolean }
+
+function shipRow(id: string, up: number, down: number, extras: ShipExtras) {
+    const buttons = [
         new ButtonBuilder().setCustomId(`shipv/${id}/up`).setLabel(t("Aprovo ({n})", { n: up })).setEmoji("💖").setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId(`shipv/${id}/down`).setLabel(t("Recuso ({n})", { n: down })).setEmoji("💔").setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId(`shipv/${id}/stats`).setLabel(t("Ver votos")).setEmoji("📊").setStyle(ButtonStyle.Secondary),
-    );
+    ];
+    if (extras.marry) buttons.push(new ButtonBuilder().setCustomId(`shipv/${id}/marry`).setLabel(t("Pedir em casamento")).setEmoji("💍").setStyle(ButtonStyle.Primary));
+    if (extras.friend) buttons.push(new ButtonBuilder().setCustomId(`shipv/${id}/friend`).setLabel(t("Pedir amizade")).setEmoji("🤝").setStyle(ButtonStyle.Secondary));
+    return row(...buttons);
 }
 
-function rememberPoll(id: string, entry: ShipVotes): void {
-    const now = Date.now();
-    for (const [key, poll] of votes) if (poll.expires < now) votes.delete(key);
-    while (votes.size >= MAX_POLLS) {
-        const oldest = votes.keys().next().value;
-        if (oldest === undefined) break;
-        votes.delete(oldest);
-    }
-    votes.set(id, entry);
+export interface ShipMessageOptions {
+    a: GuildMember;
+    b: GuildMember;
+    /** Quem pediu (null = o bot, no casal do dia). */
+    requestedBy: GuildMember | null;
+    /** Percentagem forçada (já autorizada). */
+    forced?: number | null;
+    extraNotes?: string[];
+    heading?: string | null;
 }
 
-/** O ship completo: container, imagem e botões de votação. */
-export async function buildShipMessage(a: GuildMember, b: GuildMember, forced: number | null, requestedBy: GuildMember): Promise<{ container: ContainerPlusBuilder; files: AttachmentBuilder[] }> {
-    const result = await computeShip(a, b, forced);
+/** O ship completo: container, imagem e botões. Guarda a votação e as estatísticas. */
+export async function buildShipMessage(opts: ShipMessageOptions): Promise<{ container: ContainerPlusBuilder; files: AttachmentBuilder[]; result: ShipResult }> {
+    const { a, b } = opts;
+    const guildId = a.guild.id;
+    const result = await computeShip(a, b, { forced: opts.forced ?? null, setBy: opts.requestedBy?.id ?? null });
+    const { flavor, facts } = result;
     const image = await renderShipImage({
         shipName: result.shipName,
-        nameA: plainName(a.displayName),
-        nameB: plainName(b.displayName),
+        nameA: result.nameA,
+        nameB: result.nameB,
         avatarA: a.displayAvatarURL({ extension: "png", size: 256 }),
         avatarB: b.displayAvatarURL({ extension: "png", size: 256 }),
         score: result.score,
-        seed: result.seed,
+        seed: flavor.seed,
     });
-    const id = randomUUID().replaceAll("-", "").slice(0, 12);
 
+    const id = randomUUID().replaceAll("-", "").slice(0, 12);
+    const saved = await createPoll({
+        id, guild_id: guildId, user_a: result.pair[0], user_b: result.pair[1], score: result.score, name: result.shipName, day: result.day,
+        created_by: opts.requestedBy?.id ?? a.client.user.id,
+    }).then(() => true).catch((error) => {
+        logger.warn("Ship: falha a guardar a votação:", error);
+        return false;
+    });
+    const perfect = result.score === 100 && !facts.self && !facts.withBot && facts.forced === null ? [a.id, b.id] : [];
+    void bumpShipStats(guildId, opts.requestedBy?.id ?? null, perfect).catch((error) => logger.warn("Ship: falha a guardar as estatísticas:", error));
+
+    const tier = flavor.tier;
     const header = [
-        `## ${result.tier.emoji} ${t("Ship: {name}", { name: result.shipName })}`,
-        a.id === b.id ? `${a} 🪞 ${b}` : `${a} ❤️ ${b}`,
-        `**${t(result.tier.badge)}**`,
-        ...result.notes.map((note) => `-# ${note}`),
-    ].join("\n");
-    const compat = [
-        `### 💖 ${t("Compatibilidade")}`,
-        `\`\`\`[${bar(result.score, 20)}] ${result.score}%\`\`\``,
-    ].join("\n");
+        opts.heading ? `### ${opts.heading}` : null,
+        `## ${tier.emoji} ${t("Ship: {name}", { name: result.shipName })}`,
+        facts.self ? `${a} 🪞 ${b}` : `${a} ❤️ ${b}`,
+        `**${t(tier.badge)}**`,
+        ...[...(opts.extraNotes ?? []), ...result.notes].map((note) => `-# ${note}`),
+    ].filter(Boolean).join("\n");
+    const compat = [`### 💖 ${t("Compatibilidade")}`, `\`\`\`[${bar(result.score, 20)}] ${result.score}%\`\`\``].join("\n");
     const analysis = [
         `### 📊 ${t("Análise detalhada")}`,
-        ...result.attributes.map((attribute) => `${attribute.icon} **${t(attribute.label)}** \`${bar(attribute.value)}\` ${attribute.value}%`),
+        ...flavor.attributes.map((attribute) => `${attribute.icon} **${t(attribute.label)}** \`${bar(attribute.value)}\` ${attribute.value}%`),
     ].join("\n");
+    const real = activitySection(result);
     const story = [
         `### 💬 ${t("Veredito")}`,
-        t(result.verdict),
-        `### 🔮 ${t("Previsão para {year}", { year: new Date().getFullYear() + 1 })}`,
-        t(result.prediction),
+        t(flavor.verdict),
+        `### 🔮 ${t("Previsão para {year}", { year: Number(result.day.slice(0, 4)) + 1 })}`,
+        t(flavor.prediction),
         `### 📍 ${t("Primeiro encontro ideal")}`,
-        t(result.dateSpot),
+        t(flavor.dateSpot),
         `### 🎵 ${t("Música do casal")}`,
-        t(result.song),
+        t(flavor.song),
         `### 💝 ${t("Dica do bot")}`,
-        `💡 ${t(result.tip)}`,
+        `💡 ${t(flavor.tip)}`,
     ].join("\n");
-    const footer = `-# ✨ ${t("Pedido por {user} · Ship #{n} · o amor muda todos os dias à meia-noite", { user: requestedBy.displayName, n: result.shipNumber })}`;
+    const footer = opts.requestedBy
+        ? `-# ✨ ${t("Pedido por {user} · Ship #{n} · o amor muda todos os dias à meia-noite", { user: opts.requestedBy.displayName, n: flavor.shipNumber })}`
+        : `-# ✨ ${t("Escolhido pelo bot · Ship #{n} · o amor muda todos os dias à meia-noite", { n: flavor.shipNumber })}`;
+    const couple = !facts.self && !facts.withBot;
+    const extras: ShipExtras = {
+        marry: couple && result.score >= MARRY_BUTTON_MIN && !facts.marriedToEachOther && facts.cheating.length === 0,
+        friend: couple && !facts.friends && !facts.marriedToEachOther,
+    };
 
-    const files = image ? [new AttachmentBuilder(image, { name: IMAGE_NAME, description: t("Ship de {a} e {b}", { a: plainName(a.displayName), b: plainName(b.displayName) }) })] : [];
+    const files = image ? [new AttachmentBuilder(image, { name: IMAGE_NAME, description: t("Ship de {a} e {b}", { a: result.nameA, b: result.nameB }) })] : [];
     const container = createContainer(
-        result.tier.color,
+        tier.color,
         header,
         ...(image ? [createMediaGallery(`attachment://${IMAGE_NAME}`)] : []),
         compat,
         Separator.Default,
         analysis,
+        ...(real ? [Separator.Default, real] : []),
         Separator.Default,
         story,
         Separator.Default,
         footer,
-        voteRow(id, 0, 0),
+        ...(saved ? [shipRow(id, 0, 0, extras)] : []),
     );
-    rememberPoll(id, { a: a.id, b: b.id, score: result.score, name: result.shipName, up: new Set(), down: new Set(), expires: Date.now() + VOTE_TTL_MS, container });
-    return { container, files };
+    return { container, files, result };
 }
 
-/** Aplica um voto: carregar outra vez no mesmo botão retira o voto; no outro, troca. */
-export function applyShipVote(up: Set<string>, down: Set<string>, userId: string, choice: "up" | "down"): "added" | "removed" | "switched" {
-    const [mine, other] = choice === "up" ? [up, down] : [down, up];
-    if (mine.has(userId)) {
-        mine.delete(userId);
-        return "removed";
-    }
-    const switched = other.delete(userId);
-    mine.add(userId);
-    return switched ? "switched" : "added";
+// ─── /ship e "Ship comigo" ───────────────────────────────────────────────────
+
+const lastShipAt = new Map<string, number>();
+
+/** Quanto falta para esta pessoa poder fazer outro ship (0 = já pode). */
+export function shipCooldownLeft(guildId: string, userId: string, now = Date.now()): number {
+    const last = lastShipAt.get(`${guildId}:${userId}`);
+    return last === undefined ? 0 : Math.max(0, last + COOLDOWN_MS - now);
 }
+
+function markCooldown(guildId: string, userId: string): void {
+    const now = Date.now();
+    lastShipAt.set(`${guildId}:${userId}`, now);
+    if (lastShipAt.size > 1_000) {
+        for (const [key, at] of lastShipAt) if (now - at > COOLDOWN_MS) lastShipAt.delete(key);
+    }
+}
+
+async function canForceShip(member: GuildMember): Promise<boolean> {
+    const config = await ensureGuildConfig(member.guild.id);
+    return hasSuperAdminAccess(member, config.admin_role) || member.permissions.has(PermissionFlagsBits.ManageGuild);
+}
+
+/**
+ * Membros ativos nos últimos dias, sem bots nem quem pediu para não ser shippado. Com
+ * `fetchMissing`, vai buscar ao Discord os que não estão em cache (depois de um reinício a
+ * cache começa quase vazia); sem isso usa só a cache, para responder depressa.
+ */
+async function activeCandidates(guild: Guild, exclude: string[], fetchMissing = false): Promise<string[]> {
+    const ids = await activeMemberIds(guild.id, lisbonDay(Date.now() - ACTIVE_DAYS * 86_400_000), MAX_CANDIDATES * 2);
+    if (fetchMissing) {
+        const missing = ids.filter((id) => !guild.members.cache.has(id)).slice(0, 100);
+        if (missing.length) await guild.members.fetch({ user: missing, time: 10_000 }).catch(() => null);
+    }
+    const optedOut = await optedOutAmong(guild.id, ids);
+    return ids
+        .filter((id) => {
+            const member = guild.members.cache.get(id);
+            return member && !member.user.bot && !exclude.includes(id) && !optedOut.has(id);
+        })
+        .slice(0, MAX_CANDIDATES);
+}
+
+/**
+ * Corre um ship pedido por alguém. Sem ninguém escolhido: o melhor par do dia de quem pede.
+ * Só um escolhido: esse membro com quem pede.
+ */
+export async function runShip(interaction: ShipInteraction, picks: { first: GuildMember | null; second: GuildMember | null; forced: number | null }): Promise<void> {
+    const caller = interaction.member;
+    if (!(await gameGate(interaction))) return;
+    const wait = shipCooldownLeft(interaction.guildId, caller.id);
+    if (wait > 0) return replyError(interaction, t("Calma, cupido! 💘 Podes fazer outro ship {at}.", { at: timestamp(Date.now() + wait, "R") }));
+
+    let a: GuildMember;
+    let b: GuildMember;
+    const notes: string[] = [];
+    if (picks.first && picks.second) {
+        [a, b] = [picks.first, picks.second];
+    } else if (picks.first || picks.second) {
+        [a, b] = [(picks.first ?? picks.second)!, caller];
+    } else {
+        const matchId = bestMatchId(caller.id, await activeCandidates(interaction.guild, [caller.id]), lisbonDay(Date.now()));
+        const match = matchId ? interaction.guild.members.cache.get(matchId) : null;
+        if (!match) return replyError(interaction, t("Ainda não encontrei ninguém ativo para seres shippado(a) — escolhe alguém em `membro`."));
+        [a, b] = [caller, match];
+        notes.push(t("🎯 O teu par do dia entre quem tem andado por cá."));
+    }
+
+    // Quem pediu para não entrar em ships só entra se for ele próprio a pedir.
+    const blocked = await optedOutAmong(interaction.guildId, [a, b].filter((member) => member.id !== caller.id && !member.user.bot).map((member) => member.id));
+    const blockedMember = [a, b].find((member) => blocked.has(member.id));
+    if (blockedMember) return replyError(interaction, t("{user} pediu para não entrar em ships. 🙈", { user: blockedMember.displayName }));
+
+    let forced = picks.forced;
+    let forcedDenied = false;
+    if (forced !== null && !(await canForceShip(caller))) {
+        forced = null;
+        forcedDenied = true;
+    }
+
+    markCooldown(interaction.guildId, caller.id);
+    // A imagem (avatares + coração) demora um bocadinho a desenhar.
+    await interaction.deferReply();
+    const { container, files } = await buildShipMessage({ a, b, requestedBy: caller, forced, extraNotes: notes });
+    await interaction.editReply({ components: [container], files, flags: CV2_FLAG, allowedMentions: { parse: [] } });
+    if (forcedDenied) {
+        await interaction.followUp({ components: [errorContainer(t("A opção `forcar` é só para a administração — saiu a percentagem verdadeira. 😇"))], flags: CV2_FLAG | MessageFlags.Ephemeral }).catch(() => null);
+    }
+}
+
+// ─── Botões: votos, amizade e casamento ──────────────────────────────────────
 
 function percent(part: number, total: number): number {
     return total ? Math.round((part / total) * 100) : 0;
 }
 
-function voterList(ids: Set<string>): string {
-    if (!ids.size) return `-# ${t("ninguém ainda")}`;
-    const list = [...ids].slice(0, 15).map((id) => `<@${id}>`).join(", ");
-    return ids.size > 15 ? `${list} ${t("e mais {n}", { n: ids.size - 15 })}` : list;
+function voterList(ids: string[]): string {
+    if (!ids.length) return `-# ${t("ninguém ainda")}`;
+    const list = ids.slice(0, 15).map((id) => `<@${id}>`).join(", ");
+    return ids.length > 15 ? `${list} ${t("e mais {n}", { n: ids.length - 15 })}` : list;
 }
 
-function statsContainer(poll: ShipVotes): ContainerPlusBuilder {
-    const total = poll.up.size + poll.down.size;
-    const approval = percent(poll.up.size, total);
+function statsContainer(poll: ShipPoll, voters: { up: string[]; down: string[] }): ContainerPlusBuilder {
+    const total = voters.up.length + voters.down.length;
+    const approval = percent(voters.up.length, total);
     let crowd = t("Ainda ninguém votou — sê o primeiro! 🗳️");
     if (total) {
         if (approval >= 75) crowd = t("O povo **shippa** forte! 💒");
@@ -331,30 +405,131 @@ function statsContainer(poll: ShipVotes): ContainerPlusBuilder {
         approval >= 50 || !total ? 0xff4f9a : 0x5d9cec,
         [
             `## 📊 ${t("Votos do ship {name}", { name: poll.name })}`,
-            `<@${poll.a}> ❤️ <@${poll.b}>`,
+            `<@${poll.user_a}> ❤️ <@${poll.user_b}>`,
             `\`\`\`[${bar(approval, 20)}] ${t("{n}% aprovam", { n: approval })}\`\`\``,
-            `💖 **${t("Aprovam")}** — ${poll.up.size} (${approval}%)`,
-            voterList(poll.up),
-            `💔 **${t("Recusam")}** — ${poll.down.size} (${total ? 100 - approval : 0}%)`,
-            voterList(poll.down),
+            `💖 **${t("Aprovam")}** — ${voters.up.length} (${approval}%)`,
+            voterList(voters.up),
+            `💔 **${t("Recusam")}** — ${voters.down.length} (${total ? 100 - approval : 0}%)`,
+            voterList(voters.down),
         ].join("\n"),
         Separator.Default,
         [`🤖 ${t("Bot: **{score}%** · Povo: **{approval}%** ({total, plural, one {# voto} other {# votos}})", { score: poll.score, approval, total })}`, crowd, agreement].filter(Boolean).join("\n"),
     );
 }
 
-export async function handleShipVote(interaction: ButtonInteraction<"cached">, id: string, action: string): Promise<void> {
-    const poll = votes.get(id);
-    if (!poll || poll.expires < Date.now()) {
-        return void interaction.reply({ components: [errorContainer(t("Esta votação já fechou (dura 24 horas). Faz outro `/ship`! 💘"))], flags: CV2_FLAG | MessageFlags.Ephemeral });
-    }
-    if (action === "stats") {
-        return void interaction.reply({ components: [statsContainer(poll)], flags: CV2_FLAG | MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
-    }
-    if (action !== "up" && action !== "down") return void interaction.deferUpdate();
-    applyShipVote(poll.up, poll.down, interaction.user.id, action);
-    poll.container.spliceComponents(poll.container.components.length - 1, 1, voteRow(id, poll.up.size, poll.down.size));
-    // Sem `files`: a imagem que já está na mensagem continua a ser usada (attachment://ship.png).
-    await interaction.update({ components: [poll.container], allowedMentions: { parse: [] } });
+type ComponentNode = { type?: number; custom_id?: string; label?: string; components?: ComponentNode[]; accessory?: ComponentNode; items?: Array<{ media: { url: string; attachment_id?: string } }> };
+
+/**
+ * Os componentes da mensagem do ship com a contagem dos votos atualizada. A imagem volta a
+ * apontar para o anexo que já lá está (attachment://ship.png) — assim não é preciso reenviá-la.
+ */
+export function refreshedShipComponents(message: Pick<Message, "components" | "attachments">, id: string, up: number, down: number): APIMessageTopLevelComponent[] {
+    const byId = new Map(message.attachments.map((attachment) => [attachment.id, attachment.name]));
+    const names = new Set(message.attachments.map((attachment) => attachment.name));
+    const attachmentUrl = (media: { url: string; attachment_id?: string }): string => {
+        const byAttachment = media.attachment_id ? byId.get(media.attachment_id) : undefined;
+        if (byAttachment) return `attachment://${byAttachment}`;
+        if (media.url.startsWith("attachment://")) return media.url;
+        try {
+            const file = decodeURIComponent(new URL(media.url).pathname.split("/").pop() ?? "");
+            if (names.has(file)) return `attachment://${file}`;
+        } catch {
+            // URL estranho: fica como está.
+        }
+        return media.url;
+    };
+    const visit = (node: ComponentNode): ComponentNode => {
+        if (node.components) node.components = node.components.map(visit);
+        if (node.accessory) node.accessory = visit(node.accessory);
+        if (node.type === ComponentType.MediaGallery && node.items) {
+            node.items = node.items.map((item) => ({ ...item, media: { url: attachmentUrl(item.media) } }));
+        }
+        if (node.type === ComponentType.Button && node.custom_id === `shipv/${id}/up`) node.label = t("Aprovo ({n})", { n: up });
+        if (node.type === ComponentType.Button && node.custom_id === `shipv/${id}/down`) node.label = t("Recuso ({n})", { n: down });
+        return node;
+    };
+    return message.components.map((component) => visit(structuredClone(component.toJSON()) as ComponentNode) as APIMessageTopLevelComponent);
 }
 
+export async function handleShipButton(interaction: ButtonInteraction<"cached">, id: string, action: string): Promise<void> {
+    const poll = await getPoll(id);
+    if (!poll || poll.guild_id !== interaction.guildId) {
+        return void interaction.reply({ components: [errorContainer(t("Esta votação já não está disponível — faz outro `/ship`! 💘"))], flags: CV2_FLAG | MessageFlags.Ephemeral });
+    }
+    if (action === "stats") {
+        return void interaction.reply({ components: [statsContainer(poll, await pollVoters(id))], flags: CV2_FLAG | MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+    }
+    if (action === "marry" || action === "friend") return shipProposal(interaction, poll, action);
+    if (action !== "up" && action !== "down") return void interaction.deferUpdate();
+
+    const { next } = nextVote(await currentVote(id, interaction.user.id), action);
+    await setVote(id, interaction.user.id, next);
+    const voters = await pollVoters(id);
+    await interaction.update({ components: refreshedShipComponents(interaction.message, id, voters.up.length, voters.down.length), allowedMentions: { parse: [] } });
+}
+
+async function shipProposal(interaction: ButtonInteraction<"cached">, poll: ShipPoll, action: "marry" | "friend"): Promise<void> {
+    const user = interaction.user.id;
+    if (user !== poll.user_a && user !== poll.user_b) {
+        return replyError(interaction, t("Só {a} ou {b} podem usar este botão. 😉", { a: `<@${poll.user_a}>`, b: `<@${poll.user_b}>` }));
+    }
+    const otherId = user === poll.user_a ? poll.user_b : poll.user_a;
+    if (otherId === user) return void interaction.deferUpdate();
+    const other = await interaction.guild.members.fetch(otherId).catch(() => null);
+    if (!other) return replyError(interaction, t("{user} já não está no servidor.", { user: `<@${otherId}>` }));
+    if (action === "marry" && poll.score < MARRY_BUTTON_MIN) return replyError(interaction, t("Com {n}%? Primeiro conheçam-se melhor. 😅", { n: poll.score }));
+    const proposal = action === "marry" ? await marriageProposal(interaction.guildId, user, otherId) : await friendRequestProposal(interaction.guildId, user, otherId);
+    if (!proposal.ok) return replyError(interaction, proposal.error);
+    await interaction.reply(proposal.payload);
+}
+
+// ─── Casal do dia e ranking ──────────────────────────────────────────────────
+
+/** O casal do dia (escolhe-o e guarda-o na primeira vez que é pedido). */
+export async function dailyCouple(guild: Guild, day = lisbonDay(Date.now())): Promise<[GuildMember, GuildMember] | null> {
+    let daily = await getDaily(guild.id, day);
+    if (!daily) {
+        const pair = pickBestPair(await activeCandidates(guild, [], true), day);
+        if (!pair) return null;
+        daily = await saveDaily(guild.id, day, pair[0], pair[1]);
+    }
+    const blocked = await optedOutAmong(guild.id, [daily.user_a, daily.user_b]);
+    if (blocked.size) return null;
+    const [a, b] = await Promise.all([daily.user_a, daily.user_b].map((id) => guild.members.fetch(id).catch(() => null)));
+    return a && b ? [a, b] : null;
+}
+
+export async function dailyCoupleContainer(guild: Guild): Promise<ContainerPlusBuilder> {
+    const couple = await dailyCouple(guild);
+    if (!couple) {
+        return buildContainer({ color: COLORS.neutral, title: `💘 ${t("Casal do dia")}`, description: t("Hoje ainda não há casal do dia — falta gente ativa por aqui. 👀") });
+    }
+    const [a, b] = couple;
+    const result = await computeShip(a, b);
+    const tier = tierFor(result.score);
+    return createContainer(
+        tier.color,
+        [
+            `## 💘 ${t("Casal do dia: {name}", { name: result.shipName })}`,
+            `${a} ❤️ ${b}`,
+            `\`\`\`[${bar(result.score, 20)}] ${result.score}%\`\`\``,
+            `**${t(tier.badge)}** — ${t(result.flavor.verdict)}`,
+            `-# ${t("Escolhido entre quem tem andado por cá. Muda à meia-noite. Vê tudo com {cmd}.", { cmd: "`/ship`" })}`,
+        ].join("\n"),
+    );
+}
+
+export async function couplesRankingContainer(guild: Guild): Promise<ContainerPlusBuilder> {
+    const couples = await topCouples(guild.id, 10);
+    const medals = ["🥇", "🥈", "🥉"];
+    const lines = couples.map((couple, i) => {
+        const total = couple.ups + couple.downs;
+        return `${medals[i] ?? `**${i + 1}.**`} <@${couple.user_a}> ❤️ <@${couple.user_b}> — 💖 ${couple.ups} · 💔 ${couple.downs} (${t("{n}% aprovam", { n: percent(couple.ups, total) })}) · ${t("melhor: {n}%", { n: couple.best })}`;
+    });
+    return buildContainer({
+        color: 0xff4f9a,
+        title: `🏆 ${t("Casais preferidos do servidor")}`,
+        description: lines.length ? lines.join("\n") : t("Ainda ninguém votou num ship. Faz um `/ship` e põe o servidor a votar! 🗳️"),
+        footerText: t("Votos de pessoas diferentes em todos os ships de cada casal."),
+    });
+}

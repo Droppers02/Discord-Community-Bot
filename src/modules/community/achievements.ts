@@ -18,6 +18,10 @@ export interface MemberStats {
     bestWinStreak: number;
     married: boolean;
     friends: number;
+    /** Ships feitos com /ship. */
+    shipsMade: number;
+    /** Vezes que deu 100% num ship com outra pessoa. */
+    perfectMatches: number;
 }
 
 export interface Achievement {
@@ -48,6 +52,8 @@ export const ACHIEVEMENTS: Achievement[] = [
     { id: "streak5", icon: "⚡", name: tk("Imparável"), description: tk("5 vitórias seguidas num jogo."), test: (s) => s.bestWinStreak >= 5 },
     { id: "married", icon: "💍", name: tk("Casado(a)"), description: tk("Casa com alguém do servidor."), test: (s) => s.married },
     { id: "friends5", icon: "🤝", name: tk("Popular"), description: tk("5 amigos."), test: (s) => s.friends >= 5 },
+    { id: "cupid", icon: "💘", name: tk("Cupido"), description: tk("Faz 25 ships com /ship."), test: (s) => s.shipsMade >= 25 },
+    { id: "perfectmatch", icon: "💯", name: tk("Match perfeito"), description: tk("Dá 100% num ship com alguém."), test: (s) => s.perfectMatches >= 1 },
 ];
 
 export async function memberStats(guildId: string, userId: string): Promise<MemberStats> {
@@ -64,7 +70,9 @@ export async function memberStats(guildId: string, userId: string): Promise<Memb
             (SELECT COALESCE(SUM(wins), 0) FROM game_stats WHERE guild_id = $1 AND user_id = $2) AS wins,
             (SELECT COALESCE(MAX(best_streak), 0) FROM game_stats WHERE guild_id = $1 AND user_id = $2) AS best_streak,
             (SELECT COUNT(*) FROM marriages WHERE guild_id = $1 AND (user_a = $2 OR user_b = $2)) AS married,
-            (SELECT COUNT(*) FROM friendships WHERE guild_id = $1 AND (user_a = $2 OR user_b = $2) AND status = 'accepted') AS friends`,
+            (SELECT COUNT(*) FROM friendships WHERE guild_id = $1 AND (user_a = $2 OR user_b = $2) AND status = 'accepted') AS friends,
+            (SELECT ships FROM ship_stats WHERE guild_id = $1 AND user_id = $2) AS ships,
+            (SELECT perfect_matches FROM ship_stats WHERE guild_id = $1 AND user_id = $2) AS perfect`,
         [guildId, userId],
     );
     const row = result.rows[0] ?? {};
@@ -82,6 +90,8 @@ export async function memberStats(guildId: string, userId: string): Promise<Memb
         bestWinStreak: n(row.best_streak),
         married: n(row.married) > 0,
         friends: n(row.friends),
+        shipsMade: n(row.ships),
+        perfectMatches: n(row.perfect),
     };
 }
 
