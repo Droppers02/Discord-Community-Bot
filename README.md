@@ -153,7 +153,7 @@ para não passar de ~2 GB de tráfego por mês).
   máximo, o que aconteceu desde a última cópia. Se não for por quota, insiste primeiro ~2 minutos.
 - **A principal volta**: verifica a cada 10 minutos, reinicia, copia de volta o que se fez na reserva e
   continua na principal.
-- **Nenhuma serve**: espera e tenta de 5 em 5 minutos. Nunca arranca numa base vazia se a outra, que
+- **Nenhuma serve**: espera e tenta de minuto a minuto (só aparece nos logs da Railway). Nunca arranca numa base vazia se a outra, que
   pode ter os dados, não responder.
 - Nunca escreve por cima de dados que não sejam uma cópia da base em uso; nesse caso avisa nos logs (e
   no `WEBHOOK_LOGS_URL`).

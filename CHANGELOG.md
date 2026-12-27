@@ -4,6 +4,14 @@ Todas as mudanças notáveis neste projeto serão documentadas neste ficheiro.
 
 ---
 
+## [4.2.2] - 2026-12-27
+
+- À espera da base de dados, o bot deixa de mandar avisos para o Discord: ficam só nos logs. A troca para
+  a reserva continua a avisar.
+- Enquanto espera, tenta de minuto a minuto, para a Railway não o adormecer.
+
+---
+
 ## [4.2.1] - 2026-12-27
 
 - **Base de dados errada deixa de passar despercebida**: se `DATABASE_URL` chegar vazia (na Railway, uma

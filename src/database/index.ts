@@ -148,7 +148,10 @@ async function acquireSingletonLock(): Promise<void> {
 const START_RETRY_MS = 10_000;
 /** Durante ~2 min insiste-se na principal: trocar de base por um soluço perdia os dados recentes. */
 const START_QUICK_ATTEMPTS = 12;
-const START_WAIT_MS = 5 * 60_000;
+/** Curto de propósito: a Railway adormece quem está minutos sem tráfego, e um bot adormecido não acorda sozinho. */
+const START_WAIT_MS = 60_000;
+/** À espera durante horas, só uma em cada 10 tentativas vai para os logs. */
+const START_LOG_EVERY = 10;
 const FIRST_COPY_DELAY_MS = 2 * 60_000;
 const COPY_RETRY_MS = 60 * 60_000;
 const PRIMARY_CHECK_MS = 10 * 60_000;
@@ -161,7 +164,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const backupUrl = (() => {
     const { databaseUrl, databaseUrlBackup } = runtimeConfig;
     if (!databaseUrlBackup || !isSameDatabase(databaseUrl, databaseUrlBackup)) return databaseUrlBackup;
-    logger.error(`DATABASE_URL e DATABASE_URL_BACKUP apontam para a mesma base de dados (${hostOf(databaseUrl)}) — o bot está SEM reserva. Confirma o valor de DATABASE_URL e faz um novo deploy.`);
+    logger.warn(`DATABASE_URL e DATABASE_URL_BACKUP apontam para a mesma base de dados (${hostOf(databaseUrl)}) — o bot está SEM reserva. Confirma o valor de DATABASE_URL e faz um novo deploy.`);
     return undefined;
 })();
 
@@ -206,7 +209,9 @@ async function selectDatabase(): Promise<void> {
         const plan = planStart(primary, backup);
         const primaryError = primary.kind === "down" ? primary.error : null;
         const quick = attempt < START_QUICK_ATTEMPTS && !isQuotaError(primaryError);
-        if (backup?.kind === "foreign") logger.error("DATABASE_URL_BACKUP aponta para uma base de dados com dados de outra aplicação — não é usada.");
+        // Só `warn` enquanto se espera: os `error` vão para o Discord e isto pode durar dias.
+        const report = attempt <= START_QUICK_ATTEMPTS || attempt % START_LOG_EVERY === 0;
+        if (backup?.kind === "foreign" && report) logger.warn("DATABASE_URL_BACKUP aponta para uma base de dados com dados de outra aplicação — não é usada.");
 
         if ("wait" in plan) {
             const delay = quick ? START_RETRY_MS : START_WAIT_MS;
@@ -214,7 +219,7 @@ async function selectDatabase(): Promise<void> {
                 primaryError && `principal, ${hostOf(databaseUrl)}: ${primaryError.message}`,
                 backup?.kind === "down" && `reserva, ${hostOf(backupUrl!)}: ${backup.error.message}`,
             ].filter(Boolean).join(" · ");
-            logger[attempt === 1 || attempt === START_QUICK_ATTEMPTS ? "error" : "warn"](`O bot está à espera da base de dados: ${plan.wait}. Nova tentativa em ${delay / 1000} s.${details ? ` (${details})` : ""}`);
+            if (report) logger.warn(`O bot está à espera da base de dados: ${plan.wait}. Nova tentativa em ${delay / 1000} s.${details ? ` (${details})` : ""}`);
             await sleep(delay);
             continue;
         }
