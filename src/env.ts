@@ -12,8 +12,11 @@ const LEGACY_ALIASES: Record<string, string[]> = {
 };
 for (const [name, aliases] of Object.entries(LEGACY_ALIASES)) {
     if (process.env[name]?.trim()) continue;
-    const value = aliases.map((alias) => process.env[alias]?.trim()).find(Boolean);
-    if (value) process.env[name] = value;
+    const alias = aliases.find((candidate) => process.env[candidate]?.trim());
+    if (!alias) continue;
+    // Existe mas está vazia: na Railway é uma referência (${{Serviço.VARIAVEL}}) que não foi resolvida.
+    if (process.env[name] !== undefined) console.warn(`⚠ ${name} está vazia — a usar ${alias}. Na Railway, confirma a referência e faz um novo deploy.`);
+    process.env[name] = process.env[alias]!.trim();
 }
 
 // Bot privado: um servidor principal (GUILD_ID) e, opcionalmente, outros onde os comandos

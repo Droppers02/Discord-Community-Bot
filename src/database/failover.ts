@@ -48,6 +48,19 @@ export function isQuotaError(error: unknown): boolean {
     return code === "53000" || /exceeded the .*quota/i.test(message ?? "");
 }
 
+/** Os dois endereços vão dar à mesma base de dados? (O sufixo `-pooler` da Neon é outra porta para a mesma.) */
+export function isSameDatabase(a: string, b: string): boolean {
+    const target = (raw: string) => {
+        try {
+            const url = new URL(raw);
+            return `${url.hostname.toLowerCase().replace("-pooler.", ".")}:${url.port || 5432}${url.pathname}`;
+        } catch {
+            return raw;
+        }
+    };
+    return target(a) === target(b);
+}
+
 /** Em que base arrancar, só a partir do que se viu nas duas. */
 export function planStart(primary: Probe, backup: Probe | null): StartPlan {
     if (!backup) return primary.kind === "down" ? { wait: "a base de dados não responde" } : { use: "primary", copyFirst: false };

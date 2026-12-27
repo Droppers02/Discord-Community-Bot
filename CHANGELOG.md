@@ -4,6 +4,15 @@ Todas as mudanças notáveis neste projeto serão documentadas neste ficheiro.
 
 ---
 
+## [4.2.1] - 2026-12-27
+
+- **Base de dados errada deixa de passar despercebida**: se `DATABASE_URL` chegar vazia (na Railway, uma
+  referência que não foi resolvida), o bot avisa que está a usar a variável antiga; e se a principal e a
+  reserva forem a mesma base, avisa que está sem reserva.
+- As mensagens de espera dizem o endereço de cada base (sem utilizador nem palavra-passe).
+
+---
+
 ## [4.2.0] - 2026-12-27
 
 ### 🛟 Base de dados de reserva

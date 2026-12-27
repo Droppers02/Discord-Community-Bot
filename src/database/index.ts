@@ -1,7 +1,7 @@
 import { Client, Pool, type PoolClient, type QueryResultRow } from "pg";
 import { loadRuntimeConfig } from "../config.js";
 import { logger } from "../lib/logger.js";
-import { copyDatabase, inspectDatabase, isQuotaError, markActive, nextCopyDelay, planStart, type CopyResult, type Probe } from "./failover.js";
+import { copyDatabase, inspectDatabase, isQuotaError, isSameDatabase, markActive, nextCopyDelay, planStart, type CopyResult, type Probe } from "./failover.js";
 import { runMigrations } from "./migrations.js";
 import { resolvePgTls } from "./pgTls.js";
 
@@ -158,6 +158,13 @@ const COPY_STATEMENT_TIMEOUT_MS = 60_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+const backupUrl = (() => {
+    const { databaseUrl, databaseUrlBackup } = runtimeConfig;
+    if (!databaseUrlBackup || !isSameDatabase(databaseUrl, databaseUrlBackup)) return databaseUrlBackup;
+    logger.error(`DATABASE_URL e DATABASE_URL_BACKUP apontam para a mesma base de dados (${hostOf(databaseUrl)}) — o bot está SEM reserva. Confirma o valor de DATABASE_URL e faz um novo deploy.`);
+    return undefined;
+})();
+
 let usingBackup = false;
 let copyBackFailed = false;
 let backupWasDown = false;
@@ -178,7 +185,10 @@ async function probe(url: string): Promise<Probe> {
     try {
         return await withClient(url, inspectDatabase);
     } catch (error) {
-        return { kind: "down", error: error instanceof Error ? error : new Error(String(error)) };
+        const failure = error instanceof Error ? error : new Error(String(error));
+        // Ligação recusada em IPv4 e IPv6: o Node junta os dois erros num só, sem mensagem.
+        failure.message ||= (failure as { code?: string }).code ?? "sem resposta";
+        return { kind: "down", error: failure };
     }
 }
 
@@ -190,9 +200,9 @@ async function copyBetween(fromUrl: string, toUrl: string): Promise<CopyResult> 
 
 /** Escolhe a base de dados e deixa `db` a apontar para ela. Só devolve quando houver uma utilizável. */
 async function selectDatabase(): Promise<void> {
-    const { databaseUrl, databaseUrlBackup } = runtimeConfig;
+    const { databaseUrl } = runtimeConfig;
     for (let attempt = 1; ; attempt++) {
-        const [primary, backup] = await Promise.all([probe(databaseUrl), databaseUrlBackup ? probe(databaseUrlBackup) : null]);
+        const [primary, backup] = await Promise.all([probe(databaseUrl), backupUrl ? probe(backupUrl) : null]);
         const plan = planStart(primary, backup);
         const primaryError = primary.kind === "down" ? primary.error : null;
         const quick = attempt < START_QUICK_ATTEMPTS && !isQuotaError(primaryError);
@@ -200,7 +210,10 @@ async function selectDatabase(): Promise<void> {
 
         if ("wait" in plan) {
             const delay = quick ? START_RETRY_MS : START_WAIT_MS;
-            const details = [primaryError, backup?.kind === "down" ? backup.error : null].map((error) => error?.message).filter(Boolean).join(" · ");
+            const details = [
+                primaryError && `principal, ${hostOf(databaseUrl)}: ${primaryError.message}`,
+                backup?.kind === "down" && `reserva, ${hostOf(backupUrl!)}: ${backup.error.message}`,
+            ].filter(Boolean).join(" · ");
             logger[attempt === 1 || attempt === START_QUICK_ATTEMPTS ? "error" : "warn"](`O bot está à espera da base de dados: ${plan.wait}. Nova tentativa em ${delay / 1000} s.${details ? ` (${details})` : ""}`);
             await sleep(delay);
             continue;
@@ -212,26 +225,26 @@ async function selectDatabase(): Promise<void> {
                 continue;
             }
             usingBackup = true;
-            db = createPool(databaseUrlBackup!);
+            db = createPool(backupUrl!);
             const copiedAt = backup?.kind === "ready" ? backup.state?.copiedAt : null;
             logger.error(`A base de dados principal falhou (${primaryError?.message}). O bot está a usar a RESERVA${copiedAt ? `, com os dados de ${new Date(copiedAt).toISOString()}` : ""}.`);
             return;
         }
-        if (plan.copyFirst) await copyBackupToPrimary(databaseUrl, databaseUrlBackup!);
-        else if (databaseUrlBackup && backup?.kind === "down") logger.warn(`A base de dados de reserva não responde: ${backup.error.message}`);
+        if (plan.copyFirst) await copyBackupToPrimary(databaseUrl, backupUrl!);
+        else if (backup?.kind === "down") logger.warn(`A base de dados de reserva não responde: ${backup.error.message}`);
         backupWasDown = backup?.kind === "down";
         return;
     }
 }
 
 /** Os dados mais recentes estão na reserva: copia-os para a principal, sem outro bot a escrever lá. */
-async function copyBackupToPrimary(primaryUrl: string, backupUrl: string): Promise<void> {
-    db = createPool(backupUrl);
+async function copyBackupToPrimary(primaryUrl: string, sourceUrl: string): Promise<void> {
+    db = createPool(sourceUrl);
     await acquireSingletonLock();
     try {
         await runMigrations(db);
         await markActive(db, { promoted: false, alone: false });
-        const { tables, rows } = await copyBetween(backupUrl, primaryUrl);
+        const { tables, rows } = await copyBetween(sourceUrl, primaryUrl);
         logger.info(`Dados da reserva copiados para a base de dados principal (${tables} tabelas, ${rows} linhas).`);
     } catch (error) {
         logger.error("Falha a copiar a reserva para a base de dados principal — o bot continua na reserva.", error);
@@ -250,8 +263,8 @@ async function copyBackupToPrimary(primaryUrl: string, backupUrl: string): Promi
  * reinício: é o arranque que copia os dados de volta e troca de base).
  */
 export function startDatabaseGuard(restart: () => void): void {
-    const { databaseUrl, databaseUrlBackup } = runtimeConfig;
-    if (!databaseUrlBackup) return;
+    const { databaseUrl } = runtimeConfig;
+    if (!backupUrl) return;
     let failing = false;
 
     const cycle = async (): Promise<void> => {
@@ -261,7 +274,7 @@ export function startDatabaseGuard(restart: () => void): void {
             if ((await probe(databaseUrl)).kind !== "down") return restart();
         } else {
             try {
-                const { tables, rows, bytes } = await copyBetween(databaseUrl, databaseUrlBackup);
+                const { tables, rows, bytes } = await copyBetween(databaseUrl, backupUrl);
                 delay = nextCopyDelay(bytes);
                 failing = false;
                 logger.info(`Reserva atualizada: ${tables} tabelas, ${rows} linhas, ${Math.ceil(bytes / 1024)} KB. Próxima cópia em ${Math.round(delay / 60_000)} min.`);
@@ -283,8 +296,8 @@ export async function initDatabase(): Promise<void> {
         await selectDatabase();
         if (!lockClient) await acquireSingletonLock();
         await runMigrations(db);
-        if (runtimeConfig.databaseUrlBackup) await markActive(db, { promoted: usingBackup, alone: backupWasDown });
-        const host = hostOf(usingBackup ? runtimeConfig.databaseUrlBackup! : runtimeConfig.databaseUrl);
+        if (backupUrl) await markActive(db, { promoted: usingBackup, alone: backupWasDown });
+        const host = hostOf(usingBackup ? backupUrl! : runtimeConfig.databaseUrl);
         // Tempo de ida e volta até à BD (já com a ligação aberta) e a região da Railway: se passar
         // dos ~100 ms, o bot e a BD estão longe um do outro e os comandos ficam lentos.
         const started = performance.now();

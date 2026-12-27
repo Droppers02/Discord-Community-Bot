@@ -1,6 +1,6 @@
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { copyDatabase, inspectDatabase, isQuotaError, markActive, nextCopyDelay, planStart, type CopyState, type Executor, type Probe } from "../../src/database/failover.js";
+import { copyDatabase, inspectDatabase, isQuotaError, isSameDatabase, markActive, nextCopyDelay, planStart, type CopyState, type Executor, type Probe } from "../../src/database/failover.js";
 import { runMigrations } from "../../src/database/migrations.js";
 
 // Base de dados de reserva: escolha no arranque e cópia entre duas bases Postgres a sério.
@@ -48,6 +48,13 @@ describe("quota e intervalo", () => {
         expect(isQuotaError(new Error("Your account or project has exceeded the quota. Upgrade your plan to increase limits."))).toBe(true);
         expect(isQuotaError({ code: "53300", message: "too many connections" })).toBe(false);
         expect(isQuotaError(null)).toBe(false);
+    });
+
+    it("percebe quando os dois endereços são a mesma base", () => {
+        const neon = "postgresql://u:p@ep-x.eu-west-2.aws.neon.tech/neondb?sslmode=require";
+        expect(isSameDatabase(neon, "postgres://u:outra@ep-x-pooler.eu-west-2.aws.neon.tech:5432/neondb")).toBe(true);
+        expect(isSameDatabase(neon, "postgresql://u:p@postgres.railway.internal:5432/railway")).toBe(false);
+        expect(isSameDatabase(neon, neon.replace("/neondb", "/outra"))).toBe(false);
     });
 
     it("espaça as cópias de bases grandes para não gastar o tráfego do plano", () => {
