@@ -1,7 +1,7 @@
 import type { Client } from "discord.js";
 import { refundInterruptedGames } from "../modules/games/escrow.js";
 import { flushWrapped } from "../modules/wrapped/wrappedTracker.js";
-import { closeDatabase, releaseLock } from "#database";
+import { closeDatabase, releaseLock, startDatabaseGuard } from "#database";
 import { logger } from "./logger.js";
 import { flushActivity } from "../repositories/activityRepository.js";
 
@@ -23,7 +23,7 @@ async function refundGamesBeforeExit(client: Client): Promise<void> {
 async function shutdown(client: Client, signal: string, exitCode: number): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
-    logger.info(`Sinal ${signal} recebido — a encerrar o EPA BOTCHI…`);
+    logger.info(`A encerrar o EPA BOTCHI (${signal})…`);
     try {
         await refundGamesBeforeExit(client);
         await flushActivity().catch(() => null);
@@ -50,6 +50,8 @@ export function registerProcessLifecycle(client: Client): void {
 
     process.on("SIGTERM", () => void shutdown(client, "SIGTERM", 0));
     process.on("SIGINT", () => void shutdown(client, "SIGINT", 0));
+    // Código 1: a Railway só volta a arrancar o bot se ele sair com erro.
+    startDatabaseGuard(() => void shutdown(client, "a base de dados principal voltou", 1));
 
     process.on("unhandledRejection", (reason) => {
         logger.error("unhandledRejection:", reason);

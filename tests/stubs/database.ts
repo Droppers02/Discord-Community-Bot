@@ -17,3 +17,4 @@ export async function withTransaction(): Promise<never> {
 export async function initDatabase(): Promise<void> {}
 export async function closeDatabase(): Promise<void> {}
 export function releaseLock(): void {}
+export function startDatabaseGuard(): void {}

@@ -1,9 +1,11 @@
 import "./lib/secureConsole.js";
 import "./lib/modalLabels.js";
 import { env } from "#env";
+import { setTimeout as sleep } from "node:timers/promises";
 import { bootstrap } from "@constatic/base";
 import { GatewayIntentBits, Options, Partials } from "discord.js";
 import { initDatabase } from "#database";
+import { logger } from "./lib/logger.js";
 import { hydrateGuildConfigCache } from "./repositories/guildConfigRepository.js";
 
 await bootstrap({
@@ -42,7 +44,15 @@ await bootstrap({
         users: { interval: 3600, filter: () => (user) => user.id !== user.client.user.id },
     },
     async beforeLoad() {
-        await initDatabase();
-        await hydrateGuildConfigCache();
+        try {
+            await initDatabase();
+            await hydrateGuildConfigCache();
+        } catch (error) {
+            // Sem isto o bootstrap engole o erro, o processo acaba com código 0 e a Railway dá-o por
+            // concluído em vez de o reiniciar. A pausa deixa sair o alerta do webhook.
+            logger.error("Falha a preparar a base de dados no arranque:", error);
+            await sleep(2_000);
+            process.exit(1);
+        }
     },
 });

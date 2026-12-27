@@ -4,6 +4,22 @@ Todas as mudanças notáveis neste projeto serão documentadas neste ficheiro.
 
 ---
 
+## [4.2.0] - 2026-12-27
+
+### 🛟 Base de dados de reserva
+
+- **`DATABASE_URL_BACKUP`** (opcional): uma segunda base de dados recebe cópias da principal e entra ao
+  serviço se ela falhar — por exemplo, quando acaba a quota do plano grátis da Neon, que deitou o bot
+  abaixo em dezembro. Quando a principal volta, os dados novos são copiados de volta.
+- **Mudar de base de dados sem trabalho manual**: com a base nova em `DATABASE_URL` e a antiga em
+  `DATABASE_URL_BACKUP`, o primeiro arranque copia os dados.
+- **Sem base de dados, o bot espera** e arranca sozinho quando ela voltar, em vez de se desligar.
+- **Falhas no arranque saem com código de erro**: antes a Railway dava o bot por "Completed" e não o
+  reiniciava.
+- Ligação à rede privada da Railway (`*.railway.internal`) sem configurar TLS.
+
+---
+
 ## [4.1.0] - 2026-12-01
 
 ### 💘 `/ship` renovado

@@ -84,7 +84,7 @@ PixelTickets, sem licenças, sem painel web e sem nada de venda.
 ## Requisitos
 
 - Node.js **24+** (o Docker usa o Node 26 LTS).
-- PostgreSQL (Neon, Supabase ou o do `docker-compose.yml`).
+- PostgreSQL (Railway, Neon, Supabase ou o do `docker-compose.yml`).
 - No [Discord Developer Portal](https://discord.com/developers/applications) → **Bot**, ligar os
   *Privileged Gateway Intents*: **Server Members Intent** e **Message Content Intent**.
 - Convidar o bot com `bot` + `applications.commands`. Sendo privado, o mais simples é dar-lhe
@@ -142,6 +142,35 @@ funcionar, põe cookies de uma conta em `YTDLP_COOKIES_B64` (ficheiro cookies.tx
 
 Os ícones de `assets/emojis/` são enviados como **emojis da aplicação** no primeiro arranque
 (todos, ~240) e reutilizados depois.
+
+### Base de dados de reserva
+
+Com `DATABASE_URL_BACKUP`, o bot trabalha em `DATABASE_URL` (a principal) e copia-a inteira para a
+reserva: 2 minutos depois de arrancar e a seguir de hora a hora (mais espaçado se a base for grande,
+para não passar de ~2 GB de tráfego por mês).
+
+- **A principal falha** (quota esgotada, em baixo): o bot reinicia e arranca na reserva. Perde-se, no
+  máximo, o que aconteceu desde a última cópia. Se não for por quota, insiste primeiro ~2 minutos.
+- **A principal volta**: verifica a cada 10 minutos, reinicia, copia de volta o que se fez na reserva e
+  continua na principal.
+- **Nenhuma serve**: espera e tenta de 5 em 5 minutos. Nunca arranca numa base vazia se a outra, que
+  pode ter os dados, não responder.
+- Nunca escreve por cima de dados que não sejam uma cópia da base em uso; nesse caso avisa nos logs (e
+  no `WEBHOOK_LOGS_URL`).
+
+**Qual pôr como principal**: a que não tem limite de horas. O bot consulta a base de dados o dia todo e
+o plano grátis da Neon (100 CU-h por mês) só dá para ~17 dias assim; como reserva, a Neon só acorda para
+receber as cópias. Na Railway:
+
+1. No projeto do bot, **+ New** → **Database** → **PostgreSQL**.
+2. Nas variáveis do bot, pôr **as duas ao mesmo tempo** e só depois fazer deploy:
+   `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (o endereço interno, `….railway.internal`) e
+   `DATABASE_URL_BACKUP` = o endereço da Neon.
+
+A base nova está vazia e a Neon tem os dados, por isso o primeiro arranque copia-os para a Railway.
+O esquema `epa_legacy` (arquivo do bot Python) não é copiado e fica na Neon.
+
+Numa base da Supabase, desligar a *Data API* do projeto: as tabelas do bot não têm RLS.
 
 ## Scripts
 

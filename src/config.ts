@@ -4,6 +4,8 @@ export interface RuntimeConfig {
     botToken: string;
     clientId: string | undefined;
     databaseUrl: string;
+    /** Base de dados de reserva (opcional). */
+    databaseUrlBackup: string | undefined;
     /** Servidor principal (o do grupo de amigos). */
     mainGuildId: string;
     /** Servidores onde os comandos também ficam registados (principal + extra). */
@@ -28,6 +30,7 @@ export function loadRuntimeConfig(): RuntimeConfig {
         botToken: env.BOT_TOKEN,
         clientId: env.CLIENT_ID,
         databaseUrl: env.DATABASE_URL,
+        databaseUrlBackup: env.DATABASE_URL_BACKUP?.trim() || undefined,
         mainGuildId,
         commandGuildIds: [...new Set([mainGuildId, ...idList(env.EXTRA_GUILD_IDS)])],
         ownerIds: new Set(idList(env.OWNER_IDS)),

@@ -22,6 +22,8 @@ export const env = await validateEnv(z.looseObject({
     BOT_TOKEN: z.string("O token do bot (BOT_TOKEN) é obrigatório").min(1),
     CLIENT_ID: z.string().optional(),
     DATABASE_URL: z.string("DATABASE_URL (PostgreSQL) é obrigatório").min(1),
+    // Segunda base de dados: recebe cópias da principal e entra ao serviço se ela falhar.
+    DATABASE_URL_BACKUP: z.string().optional(),
     PGSSLMODE: z.string().optional(),
     GUILD_ID: z.string("GUILD_ID (servidor principal) é obrigatório").min(1),
     EXTRA_GUILD_IDS: z.string().optional(),
